@@ -3,6 +3,7 @@
 ## [Initial Version] - {PR_MERGE_DATE}
 
 - Workspaces: list, switch, create, rename, edit (display name, internal name, layout, monitor), move to monitor and delete
+- Rename Current Workspace, with an optional name argument for instant renames
 - Workspace quick actions: next, previous, back and forth, toggle layout, toggle overview
 - Menu bar item showing the current workspace
 - Windows: search and focus every managed window, summon, move to workspace, float/tile, mark, close

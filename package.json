@@ -29,6 +29,21 @@
       "mode": "view"
     },
     {
+      "name": "rename-current-workspace",
+      "title": "Rename Current Workspace",
+      "subtitle": "OnlyWM",
+      "description": "Rename the focused workspace. Type a name as the argument to rename instantly, or leave it empty to open a form.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "name",
+          "placeholder": "New name",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "search-windows",
       "title": "Search Windows",
       "subtitle": "OnlyWM",

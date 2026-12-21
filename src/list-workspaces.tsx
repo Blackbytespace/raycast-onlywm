@@ -3,7 +3,6 @@ import {
   ActionPanel,
   Alert,
   Color,
-  Form,
   Icon,
   List,
   Toast,
@@ -11,7 +10,6 @@ import {
   confirmAlert,
   popToRoot,
   showToast,
-  useNavigation,
   Keyboard,
 } from "@raycast/api";
 import { useCachedPromise } from "@raycast/utils";
@@ -22,7 +20,6 @@ import {
   focusWorkspace,
   listWorkspaces,
   moveWorkspaceToMonitor,
-  renameWorkspace,
 } from "./lib/cli";
 import {
   WorkspaceConfig,
@@ -31,10 +28,10 @@ import {
   findRuleReferences,
   readConfig,
   settingsPath,
-  updateWorkspace,
 } from "./lib/config";
 import { restartOmniWM, verifyApplied } from "./lib/reload";
 import WorkspaceForm from "./components/WorkspaceForm";
+import RenameForm from "./components/RenameForm";
 
 interface Row {
   key: string;
@@ -197,7 +194,14 @@ function WorkspaceItem(props: { row: Row; data: Data; revalidate: () => void }) 
               title="Rename Workspace"
               icon={Icon.Pencil}
               shortcut={Keyboard.Shortcut.Common.Refresh}
-              target={<RenameForm row={row} onDone={revalidate} />}
+              target={
+                <RenameForm
+                  target={{ name: row.name, live: !!row.runtime, configId: row.config?.id }}
+                  label={row.label}
+                  configDisplayName={row.config?.displayName}
+                  onDone={revalidate}
+                />
+              }
             />
             {c && (
               <Action.Push
@@ -268,68 +272,6 @@ function WorkspaceItem(props: { row: Row; data: Data; revalidate: () => void }) 
         </ActionPanel>
       }
     />
-  );
-}
-
-function RenameForm(props: { row: Row; onDone: () => void }) {
-  const { row, onDone } = props;
-  const { pop } = useNavigation();
-
-  async function submit(values: { displayName: string }) {
-    const label = values.displayName.trim();
-    const toast = await showToast({ style: Toast.Style.Animated, title: "Renaming…" });
-    try {
-      const target = label || row.name;
-      let cliOk = false;
-      if (row.runtime) {
-        await renameWorkspace(row.name, target);
-        cliOk = true;
-      }
-      // Make sure the new name is saved in settings.luau even if the CLI change isn't saved there.
-      if (row.config) {
-        const fresh = (await readConfig()).workspaces.find((w) => w.id === row.config!.id);
-        if (fresh && (fresh.displayName ?? "") !== label) {
-          await updateWorkspace(fresh.id, { displayName: label });
-        }
-      }
-      await toast.hide();
-      pop();
-      onDone();
-      if (cliOk) {
-        await showToast({ style: Toast.Style.Success, title: `Renamed to ${target}` });
-      } else {
-        await verifyApplied(
-          `Renamed to ${target}`,
-          (ws) => ws.some((w) => w.rawName === row.name && w.displayName === target),
-          onDone,
-        );
-      }
-    } catch (e) {
-      toast.style = Toast.Style.Failure;
-      toast.title = "Could not rename workspace";
-      toast.message = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  return (
-    <Form
-      navigationTitle={`Rename ${row.label}`}
-      actions={
-        <ActionPanel>
-          <Action.SubmitForm title="Rename Workspace" icon={Icon.Pencil} onSubmit={submit} />
-        </ActionPanel>
-      }
-    >
-      <Form.TextField
-        id="displayName"
-        title="Display Name"
-        placeholder={row.name}
-        defaultValue={row.config?.displayName ?? (row.label !== row.name ? row.label : "")}
-        info="The label shown in the workspace bar. Leave empty to show the internal name."
-        autoFocus
-      />
-      <Form.Description title="Internal Name" text={`${row.name} (use Edit Workspace to change it)`} />
-    </Form>
   );
 }
 
