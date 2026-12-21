@@ -1,4 +1,10 @@
-# OnlyWM — Raycast extension for OmniWM
+<p align="center">
+  <img src="assets/onlywm-icon.png" width="128" height="128" alt="OnlyWM icon">
+</p>
+
+<h1 align="center">OnlyWM</h1>
+
+<p align="center">Raycast extension for <a href="https://github.com/OmniNull/OmniWM">OmniWM</a></p>
 
 Control [OmniWM](https://github.com/OmniNull/OmniWM) from Raycast through its `omniwmctl` CLI.
 
