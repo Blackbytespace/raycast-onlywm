@@ -1,0 +1,222 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "omniwm-workspaces",
+  "title": "OnlyWM",
+  "description": "Manage OmniWM: workspaces, windows, marks, scratchpads, displays, app rules, commands and appearance.",
+  "icon": "extension-icon.png",
+  "author": "olivier",
+  "categories": [
+    "Productivity",
+    "System"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "list-workspaces",
+      "title": "List Workspaces",
+      "subtitle": "OmniWM",
+      "description": "List OmniWM workspaces, switch to one, or rename, edit, move, create and delete them.",
+      "mode": "view"
+    },
+    {
+      "name": "create-workspace",
+      "title": "Create Workspace",
+      "subtitle": "OmniWM",
+      "description": "Create a new OmniWM workspace.",
+      "mode": "view"
+    },
+    {
+      "name": "search-windows",
+      "title": "Search Windows",
+      "subtitle": "OmniWM",
+      "description": "Search every managed window and focus, summon, move, float, mark or close it.",
+      "mode": "view"
+    },
+    {
+      "name": "move-window-to-workspace",
+      "title": "Move Window to Workspace",
+      "subtitle": "OmniWM",
+      "description": "Send the focused window to another workspace.",
+      "mode": "view"
+    },
+    {
+      "name": "window-marks",
+      "title": "Window Marks",
+      "subtitle": "OmniWM",
+      "description": "List window marks to focus or summon them, and mark the focused window.",
+      "mode": "view"
+    },
+    {
+      "name": "focus-mark",
+      "title": "Focus Mark",
+      "subtitle": "OmniWM",
+      "description": "Focus the window with a given mark.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "mark",
+          "placeholder": "Mark name",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "scratchpads",
+      "title": "Scratchpads",
+      "subtitle": "OmniWM",
+      "description": "Show, hide and assign windows to scratchpads 1–10.",
+      "mode": "view"
+    },
+    {
+      "name": "menu-bar-workspace",
+      "title": "Current Workspace",
+      "subtitle": "OmniWM",
+      "description": "Show the current OmniWM workspace in the menu bar and switch from it.",
+      "mode": "menu-bar",
+      "interval": "10s"
+    },
+    {
+      "name": "displays",
+      "title": "Displays",
+      "subtitle": "OmniWM",
+      "description": "List connected displays with their workspaces, gaps and geometry.",
+      "mode": "view"
+    },
+    {
+      "name": "next-workspace",
+      "title": "Next Workspace",
+      "subtitle": "OmniWM",
+      "description": "Switch to the next workspace.",
+      "mode": "no-view"
+    },
+    {
+      "name": "previous-workspace",
+      "title": "Previous Workspace",
+      "subtitle": "OmniWM",
+      "description": "Switch to the previous workspace.",
+      "mode": "no-view"
+    },
+    {
+      "name": "workspace-back-and-forth",
+      "title": "Workspace Back and Forth",
+      "subtitle": "OmniWM",
+      "description": "Switch to the previously focused workspace.",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-workspace-layout",
+      "title": "Toggle Workspace Layout",
+      "subtitle": "OmniWM",
+      "description": "Toggle the current workspace between Niri and Dwindle.",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-overview",
+      "title": "Toggle Overview",
+      "subtitle": "OmniWM",
+      "description": "Toggle the OmniWM overview.",
+      "mode": "no-view"
+    },
+    {
+      "name": "run-command",
+      "title": "Run Command",
+      "subtitle": "OmniWM",
+      "description": "Search and run any OmniWM command, with favorites.",
+      "mode": "view"
+    },
+    {
+      "name": "run-omniwm-command",
+      "title": "Run OmniWM Command Line",
+      "subtitle": "OmniWM",
+      "description": "Run an omniwmctl command by its words, e.g. \"focus left\". Used by quicklinks.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "command",
+          "placeholder": "focus left",
+          "type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "app-rules",
+      "title": "App Rules",
+      "subtitle": "OmniWM",
+      "description": "List, create, edit, reorder and delete OmniWM app rules.",
+      "mode": "view"
+    },
+    {
+      "name": "inactive-dimming",
+      "title": "Inactive Dimming",
+      "subtitle": "OmniWM",
+      "description": "Turn inactive-window dimming on or off and set its direction and strength.",
+      "mode": "view"
+    },
+    {
+      "name": "toggle-inactive-dimming",
+      "title": "Toggle Inactive Dimming",
+      "subtitle": "OmniWM",
+      "description": "Toggle inactive-window dimming.",
+      "mode": "no-view"
+    },
+    {
+      "name": "shell-appearance",
+      "title": "Shell Appearance",
+      "subtitle": "OmniWM",
+      "description": "Switch shell themes and profiles, toggle the workspace bar and widget popouts.",
+      "mode": "view"
+    },
+    {
+      "name": "toggle-workspace-bar",
+      "title": "Toggle Workspace Bar",
+      "subtitle": "OmniWM",
+      "description": "Show or hide the OmniWM workspace bar.",
+      "mode": "no-view"
+    },
+    {
+      "name": "omniwm-status",
+      "title": "OmniWM Status",
+      "subtitle": "OmniWM",
+      "description": "Show OmniWM's status and version, restart it, and run diagnostics captures.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "omniwmctlPath",
+      "title": "omniwmctl Path",
+      "description": "Full path to the omniwmctl binary.",
+      "type": "textfield",
+      "required": false,
+      "default": "/opt/homebrew/bin/omniwmctl"
+    },
+    {
+      "name": "settingsPath",
+      "title": "Settings File",
+      "description": "Path to OmniWM's settings.luau.",
+      "type": "textfield",
+      "required": false,
+      "default": "~/.config/omniwm/settings.luau"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.100.0",
+    "@raycast/utils": "^2.0.0"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.0.4",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "eslint": "^9.22.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "fix-lint": "ray lint --fix",
+    "lint": "ray lint"
+  }
+}
