@@ -121,8 +121,37 @@ export function cliPath(): string {
 interface Envelope<T> {
   ok: boolean;
   status?: string;
+  code?: string;
   error?: string;
+  message?: string;
   result?: { kind: string; payload: T };
+}
+
+/** Results that mean "nothing to do" (e.g. renaming to the current name): treated as success. */
+const BENIGN_CODES = new Set(["no_change"]);
+
+export class OmniWMError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+function parseEnvelope<T>(text: string | undefined): Envelope<T> | undefined {
+  if (!text?.trim().startsWith("{")) return undefined;
+  try {
+    return JSON.parse(text) as Envelope<T>;
+  } catch {
+    return undefined;
+  }
+}
+
+function describe(env: Envelope<unknown>): string {
+  const detail = env.error || env.message;
+  const code = env.code?.replace(/_/g, " ");
+  return detail || code || env.status || "omniwmctl returned an error";
 }
 
 export async function run<T>(args: string[]): Promise<Envelope<T>> {
@@ -132,13 +161,20 @@ export async function run<T>(args: string[]): Promise<Envelope<T>> {
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { stderr?: string; stdout?: string };
     if (err.code === "ENOENT") {
-      throw new Error(`omniwmctl not found at ${cliPath()}. Set its path in the extension preferences.`);
+      throw new OmniWMError(`omniwmctl not found at ${cliPath()}. Set its path in the extension preferences.`);
+    }
+    // A non-zero exit still prints a JSON envelope on stdout.
+    const env = parseEnvelope<T>(err.stdout);
+    if (env) {
+      if (env.code && BENIGN_CODES.has(env.code)) return env;
+      throw new OmniWMError(describe(env), env.code);
     }
     const msg = (err.stderr || err.stdout || err.message).trim().replace(/^error:\s*/, "");
-    throw new Error(msg || "omniwmctl failed");
+    throw new OmniWMError(msg || "omniwmctl failed");
   }
-  const env = JSON.parse(stdout) as Envelope<T>;
-  if (!env.ok) throw new Error(env.error || env.status || "omniwmctl returned an error");
+  const env = parseEnvelope<T>(stdout);
+  if (!env) throw new OmniWMError("Unexpected output from omniwmctl");
+  if (!env.ok && !(env.code && BENIGN_CODES.has(env.code))) throw new OmniWMError(describe(env), env.code);
   return env;
 }
 
