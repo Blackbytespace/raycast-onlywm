@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/extension-icon.png" width="128" height="128" alt="OnlyWM icon">
+  <img src="assets/onlywm.png" width="128" height="128" alt="OnlyWM icon">
 </p>
 
 <h1 align="center">OnlyWM</h1>

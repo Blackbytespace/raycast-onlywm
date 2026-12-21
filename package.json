@@ -3,7 +3,7 @@
   "name": "omniwm-workspaces",
   "title": "OnlyWM",
   "description": "Manage OmniWM: workspaces, windows, marks, scratchpads, displays, app rules, commands and appearance.",
-  "icon": "extension-icon.png",
+  "icon": "onlywm.png",
   "author": "olivier",
   "categories": [
     "Productivity",
@@ -14,42 +14,42 @@
     {
       "name": "list-workspaces",
       "title": "List Workspaces",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "List OmniWM workspaces, switch to one, or rename, edit, move, create and delete them.",
       "mode": "view"
     },
     {
       "name": "create-workspace",
       "title": "Create Workspace",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Create a new OmniWM workspace.",
       "mode": "view"
     },
     {
       "name": "search-windows",
       "title": "Search Windows",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Search every managed window and focus, summon, move, float, mark or close it.",
       "mode": "view"
     },
     {
       "name": "move-window-to-workspace",
       "title": "Move Window to Workspace",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Send the focused window to another workspace.",
       "mode": "view"
     },
     {
       "name": "window-marks",
       "title": "Window Marks",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "List window marks to focus or summon them, and mark the focused window.",
       "mode": "view"
     },
     {
       "name": "focus-mark",
       "title": "Focus Mark",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Focus the window with a given mark.",
       "mode": "no-view",
       "arguments": [
@@ -64,14 +64,14 @@
     {
       "name": "scratchpads",
       "title": "Scratchpads",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Show, hide and assign windows to scratchpads 1–10.",
       "mode": "view"
     },
     {
       "name": "menu-bar-workspace",
       "title": "Current Workspace",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Show the current OmniWM workspace in the menu bar and switch from it.",
       "mode": "menu-bar",
       "interval": "10s"
@@ -79,56 +79,56 @@
     {
       "name": "displays",
       "title": "Displays",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "List connected displays with their workspaces, gaps and geometry.",
       "mode": "view"
     },
     {
       "name": "next-workspace",
       "title": "Next Workspace",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Switch to the next workspace.",
       "mode": "no-view"
     },
     {
       "name": "previous-workspace",
       "title": "Previous Workspace",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Switch to the previous workspace.",
       "mode": "no-view"
     },
     {
       "name": "workspace-back-and-forth",
       "title": "Workspace Back and Forth",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Switch to the previously focused workspace.",
       "mode": "no-view"
     },
     {
       "name": "toggle-workspace-layout",
       "title": "Toggle Workspace Layout",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Toggle the current workspace between Niri and Dwindle.",
       "mode": "no-view"
     },
     {
       "name": "toggle-overview",
       "title": "Toggle Overview",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Toggle the OmniWM overview.",
       "mode": "no-view"
     },
     {
       "name": "run-command",
       "title": "Run Command",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Search and run any OmniWM command, with favorites.",
       "mode": "view"
     },
     {
       "name": "run-omniwm-command",
       "title": "Run OmniWM Command Line",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Run an omniwmctl command by its words, e.g. \"focus left\". Used by quicklinks.",
       "mode": "no-view",
       "arguments": [
@@ -143,42 +143,42 @@
     {
       "name": "app-rules",
       "title": "App Rules",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "List, create, edit, reorder and delete OmniWM app rules.",
       "mode": "view"
     },
     {
       "name": "inactive-dimming",
       "title": "Inactive Dimming",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Turn inactive-window dimming on or off and set its direction and strength.",
       "mode": "view"
     },
     {
       "name": "toggle-inactive-dimming",
       "title": "Toggle Inactive Dimming",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Toggle inactive-window dimming.",
       "mode": "no-view"
     },
     {
       "name": "shell-appearance",
       "title": "Shell Appearance",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Switch shell themes and profiles, toggle the workspace bar and widget popouts.",
       "mode": "view"
     },
     {
       "name": "toggle-workspace-bar",
       "title": "Toggle Workspace Bar",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Show or hide the OmniWM workspace bar.",
       "mode": "no-view"
     },
     {
       "name": "omniwm-status",
       "title": "OmniWM Status",
-      "subtitle": "OmniWM",
+      "subtitle": "OnlyWM",
       "description": "Show OmniWM's status and version, restart it, and run diagnostics captures.",
       "mode": "view"
     }
