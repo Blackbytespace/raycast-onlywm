@@ -11,7 +11,7 @@ Control [OmniWM](https://github.com/OmniNull/OmniWM) from Raycast through its `o
 ## Commands
 
 - **Workspaces**: list and switch, create, rename, edit (display name, internal name, layout, monitor), move to monitor, delete; next / previous / back-and-forth; toggle layout; menu bar item with the current workspace.
-- **Windows**: search and focus every managed window, move to a workspace, float/tile, close, summon; window marks; scratchpads 1–10.
+- **Windows**: search and focus every managed window, move to a workspace, float/tile, close, summon; create a new window of any app in the current workspace; window marks; scratchpads 1–10.
 - **Displays**: overview with workspaces, geometry and gaps; swap workspace with monitor.
 - **Commands**: run any OmniWM command (with argument forms), favorites, quicklinks.
 - **App rules**: list, create, edit, reorder, delete, apply.

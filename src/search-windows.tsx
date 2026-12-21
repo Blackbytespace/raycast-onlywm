@@ -13,6 +13,7 @@ import {
 import { useCachedPromise } from "@raycast/utils";
 import { RuntimeWindow, listWindows, listWorkspaces, markAction, windowAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
+import { createWindow } from "./lib/new-window";
 import { SCRATCHPAD_SLOTS, WorkspaceSubmenu, perform, workspaceLabel } from "./lib/actions";
 
 export default function Command() {
@@ -106,6 +107,14 @@ function WindowItem(props: {
                 />
               ))}
             </ActionPanel.Submenu>
+            {w.app.bundleId && (
+              <Action
+                title="New Window of This App Here"
+                icon={Icon.PlusSquare}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "n" }}
+                onAction={() => createWindow({ bundleId: w.app.bundleId!, name: w.app.name ?? "App", running: true })}
+              />
+            )}
             <Action.Push
               title="Mark Window…"
               icon={Icon.Bookmark}

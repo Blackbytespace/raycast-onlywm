@@ -58,6 +58,21 @@
       "mode": "view"
     },
     {
+      "name": "create-new-window",
+      "title": "Create New Window of",
+      "subtitle": "OnlyWM",
+      "description": "Open a new window of an application in the current workspace, even if that app's windows are elsewhere.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "app",
+          "placeholder": "App name",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
       "name": "window-marks",
       "title": "Window Marks",
       "subtitle": "OnlyWM",
