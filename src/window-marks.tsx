@@ -1,5 +1,5 @@
 import { Action, ActionPanel, Form, Icon, List, useNavigation, Keyboard } from "@raycast/api";
-import { useCachedPromise } from "@raycast/utils";
+import { createDeeplink, useCachedPromise } from "@raycast/utils";
 import { focusedWindow, listMarks, markAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
 import { perform } from "./lib/actions";
@@ -65,7 +65,7 @@ export default function Command() {
                 title="Create Quicklink to Focus Mark"
                 quicklink={{
                   name: `Focus mark ${m.name}`,
-                  link: `raycast://extensions/olivier/omniwm-workspaces/focus-mark?arguments=${encodeURIComponent(JSON.stringify({ mark: m.name }))}`,
+                  link: createDeeplink({ command: "focus-mark", arguments: { mark: m.name } }),
                 }}
               />
             </ActionPanel>

@@ -1,5 +1,5 @@
 import { Action, ActionPanel, Color, Form, Icon, Keyboard, List, Toast, showToast, useNavigation } from "@raycast/api";
-import { useCachedPromise } from "@raycast/utils";
+import { createDeeplink, useCachedPromise } from "@raycast/utils";
 import { CapabilityCommand, RuntimeWorkspace, command, getCapabilities, listWorkspaces } from "./lib/cli";
 import { Favorite, addFavorite, loadFavorites, moveFavorite, removeFavorite, sameArgv } from "./lib/favorites";
 import { perform, prettify } from "./lib/actions";
@@ -124,9 +124,7 @@ function QuicklinkAction(props: { argv: string[]; title: string }) {
       title="Create Quicklink"
       quicklink={{
         name: `OmniWM: ${props.title}`,
-        link: `raycast://extensions/olivier/omniwm-workspaces/run-omniwm-command?arguments=${encodeURIComponent(
-          JSON.stringify({ command: props.argv.join(" ") }),
-        )}`,
+        link: createDeeplink({ command: "run-omniwm-command", arguments: { command: props.argv.join(" ") } }),
       }}
     />
   );
