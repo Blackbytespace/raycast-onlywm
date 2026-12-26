@@ -331,6 +331,15 @@ export async function listAgents(): Promise<Agent[]> {
     a.workspace = win?.workspace;
   }
 
+  // A finished session you are looking at right now (you went to it yourself, not through
+  // the extension) counts as seen.
+  for (const a of agents) {
+    if (a.state === "done" && (await isWatching(a))) {
+      await markSeen(a.id);
+      a.state = "idle";
+    }
+  }
+
   return agents.sort(
     (a, b) =>
       STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) ||
