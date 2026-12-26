@@ -13,7 +13,7 @@ import {
   showToast,
 } from "@raycast/api";
 import { useCachedPromise, usePromise } from "@raycast/utils";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage, focusWorkspace, windowAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
 import {
@@ -101,6 +101,18 @@ export default function Command() {
   }, [revalidate]);
 
   const agents = data?.agents ?? [];
+
+  // The list first shows cached agents, then the fresh ones in a new order, and Raycast
+  // would keep whichever row it picked first. Select the top agent once fresh data is in,
+  // then leave the selection to the user across refreshes.
+  const [selectedId, setSelectedId] = useState<string>();
+  const selectedInitially = useRef(false);
+  useEffect(() => {
+    if (selectedInitially.current || isLoading || !data) return;
+    selectedInitially.current = true;
+    if (data.agents.length) setSelectedId(data.agents[0].id);
+  }, [isLoading, data]);
+
   const stale = agents.filter((a) => a.state === "stale" && canClose(a));
 
   async function closeOne(a: Agent) {
@@ -189,6 +201,10 @@ export default function Command() {
     <List
       isLoading={isLoading}
       isShowingDetail={showDetail}
+      selectedItemId={selectedId}
+      onSelectionChange={(id) => {
+        if (selectedInitially.current && id) setSelectedId(id);
+      }}
       searchBarPlaceholder="Search agents, projects, workspaces…"
     >
       {data && !data.hooks && (
