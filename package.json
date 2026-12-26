@@ -51,6 +51,27 @@
       "mode": "view"
     },
     {
+      "name": "focus-workspace-window",
+      "title": "Focus Window in Current Workspace",
+      "subtitle": "OnlyWM",
+      "description": "List the windows of the active workspace and focus one with Enter.",
+      "mode": "view"
+    },
+    {
+      "name": "focus-previous-window",
+      "title": "Focus Previous Window",
+      "subtitle": "OnlyWM",
+      "description": "Switch to the window you used before the current one in this workspace. Run it again to switch back. Bind it to a hotkey for quick toggling.",
+      "mode": "no-view"
+    },
+    {
+      "name": "focus-next-window",
+      "title": "Focus Next Window",
+      "subtitle": "OnlyWM",
+      "description": "Cycle through the windows of the current workspace in screen order (left to right, floating windows last), wrapping around.",
+      "mode": "no-view"
+    },
+    {
       "name": "move-window-to-workspace",
       "title": "Move Window to Workspace",
       "subtitle": "OnlyWM",
@@ -100,6 +121,21 @@
       "subtitle": "OnlyWM",
       "description": "Show, hide and assign windows to scratchpads 1–10.",
       "mode": "view"
+    },
+    {
+      "name": "move-window-to-scratchpad",
+      "title": "Move Window to Scratchpad",
+      "subtitle": "OnlyWM",
+      "description": "Move the focused window to a scratchpad. Type a number 1–10 as the argument to move it instantly.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "slot",
+          "placeholder": "1–10",
+          "type": "text",
+          "required": false
+        }
+      ]
     },
     {
       "name": "menu-bar-workspace",
@@ -214,6 +250,28 @@
       "subtitle": "OnlyWM",
       "description": "Show OmniWM's status and version, restart it, and run diagnostics captures.",
       "mode": "view"
+    },
+    {
+      "name": "agents",
+      "title": "Agents",
+      "subtitle": "OnlyWM",
+      "description": "List running coding agents (Claude Code, Codex, pi…) with their state, workspace and last messages. Enter switches to the agent.",
+      "mode": "view"
+    },
+    {
+      "name": "agents-menu-bar",
+      "title": "Agents Menu Bar",
+      "subtitle": "OnlyWM",
+      "description": "Show running coding agents in the menu bar, with the number waiting for you. Click one to switch to its workspace and window.",
+      "mode": "menu-bar",
+      "interval": "10s"
+    },
+    {
+      "name": "focus-agent-needing-attention",
+      "title": "Focus Agent Needing You",
+      "subtitle": "OnlyWM",
+      "description": "Switch to the agent that has waited longest for you: asking for input first, then finished.",
+      "mode": "no-view"
     }
   ],
   "preferences": [

@@ -1,0 +1,402 @@
+import { LocalStorage } from "@raycast/api";
+import { execFile } from "node:child_process";
+import { open, readFile, readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { promisify } from "node:util";
+import { RuntimeWindow, WorkspaceRef, focusWorkspace, listWindows, windowAction } from "./cli";
+
+const exec = promisify(execFile);
+
+export type AgentState = "needs-input" | "done" | "working" | "idle" | "running";
+
+export interface Agent {
+  /** Claude session id, or `<kind>-<pid>` for other agents. */
+  id: string;
+  kind: string;
+  /** Human label of the agent kind ("Claude Code", "Codex"…). */
+  kindLabel: string;
+  name: string;
+  cwd: string;
+  project: string;
+  state: AgentState;
+  /** When the agent entered its state, in ms (undefined if unknown). */
+  stateSince?: number;
+  /** What the agent asks for, when it needs input. */
+  message?: string;
+  pid: number;
+  /** Claude only: how the session was started (claude-vscode, cli…). */
+  entrypoint?: string;
+  hostApp?: { pid: number; bundleId?: string; name?: string };
+  window?: RuntimeWindow;
+  workspace?: WorkspaceRef;
+}
+
+export const STATE_ORDER: AgentState[] = ["needs-input", "done", "working", "running", "idle"];
+
+export const STATE_TITLES: Record<AgentState, string> = {
+  "needs-input": "Needs You",
+  done: "Finished",
+  working: "Working",
+  running: "Running",
+  idle: "Idle",
+};
+
+export const CLAUDE_SESSIONS_DIR = join(homedir(), ".claude", "sessions");
+export const AGENT_EVENTS_DIR = join(homedir(), ".config", "onlywm", "agents");
+
+/** Other agent CLIs, detected by executable (or node script) name. */
+const OTHER_AGENTS: Record<string, string> = {
+  codex: "Codex",
+  pi: "pi",
+  opencode: "OpenCode",
+  gemini: "Gemini CLI",
+  aider: "Aider",
+  "cursor-agent": "Cursor Agent",
+  crush: "Crush",
+  goose: "Goose",
+  amp: "Amp",
+};
+
+interface ClaudeSessionFile {
+  pid: number;
+  sessionId: string;
+  cwd: string;
+  name?: string;
+  entrypoint?: string;
+  status?: string;
+  statusUpdatedAt?: number;
+  promptedAt?: number;
+  startedAt?: number;
+}
+
+/** Last hook event for a Claude session, written by the OnlyWM hook script. */
+export interface AgentEvent {
+  event: string;
+  at: number;
+  message?: string;
+}
+
+interface Proc {
+  pid: number;
+  ppid: number;
+  args: string;
+}
+
+// ---------- "seen" tracking ----------
+
+const SEEN_KEY = "agent-seen";
+const SEEN_SINCE_KEY = "agent-seen-since";
+
+async function loadSeen(): Promise<{ map: Record<string, number>; since: number }> {
+  const [raw, sinceRaw] = await Promise.all([
+    LocalStorage.getItem<string>(SEEN_KEY),
+    LocalStorage.getItem<number>(SEEN_SINCE_KEY),
+  ]);
+  let since = typeof sinceRaw === "number" ? sinceRaw : 0;
+  if (!since) {
+    // First run: everything that finished before now counts as already seen.
+    since = Date.now();
+    await LocalStorage.setItem(SEEN_SINCE_KEY, since);
+  }
+  let map: Record<string, number> = {};
+  try {
+    map = raw ? JSON.parse(raw) : {};
+  } catch {
+    map = {};
+  }
+  return { map, since };
+}
+
+export async function markSeen(id: string): Promise<void> {
+  const { map } = await loadSeen();
+  map[id] = Date.now();
+  await LocalStorage.setItem(SEEN_KEY, JSON.stringify(map));
+}
+
+// ---------- collection ----------
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function readJson<T>(path: string): Promise<T | undefined> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function claudeSessions(): Promise<ClaudeSessionFile[]> {
+  const files = await readdir(CLAUDE_SESSIONS_DIR).catch(() => [] as string[]);
+  const sessions = await Promise.all(
+    files.filter((f) => f.endsWith(".json")).map((f) => readJson<ClaudeSessionFile>(join(CLAUDE_SESSIONS_DIR, f))),
+  );
+  return sessions.filter((s): s is ClaudeSessionFile => !!s && !!s.pid && !!s.sessionId && alive(s.pid));
+}
+
+export async function readAgentEvent(sessionId: string): Promise<AgentEvent | undefined> {
+  return readJson<AgentEvent>(join(AGENT_EVENTS_DIR, `${sessionId}.json`));
+}
+
+async function processes(): Promise<Map<number, Proc>> {
+  const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,ppid=,args="], { maxBuffer: 16 * 1024 * 1024 });
+  const map = new Map<number, Proc>();
+  for (const line of stdout.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) map.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), args: m[3] });
+  }
+  return map;
+}
+
+/** The agent kind of a process, from its executable or, for node/bun scripts, its script name. */
+function otherAgentKind(args: string): string | undefined {
+  const parts = args.split(/\s+/);
+  const exe = basename(parts[0] ?? "");
+  if (OTHER_AGENTS[exe]) return exe;
+  if (/^(node|bun|deno)$/.test(exe)) {
+    const script = parts.slice(1).find((p) => !p.startsWith("-"));
+    const name = script ? basename(script).replace(/\.(m?js|ts)$/, "") : "";
+    if (OTHER_AGENTS[name]) return name;
+  }
+  return undefined;
+}
+
+async function processCwd(pid: number): Promise<string | undefined> {
+  try {
+    const { stdout } = await exec("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
+    return stdout
+      .split("\n")
+      .find((l) => l.startsWith("n"))
+      ?.slice(1);
+  } catch {
+    return undefined;
+  }
+}
+
+/** First ancestor that is an app's main binary (not a helper): the app hosting the agent. */
+function hostAppPid(pid: number, procs: Map<number, Proc>): number | undefined {
+  let p = procs.get(pid);
+  for (let i = 0; p && i < 30; i++) {
+    const exe = p.args.split(" -")[0];
+    if (p.pid !== pid && /\.app\/Contents\/MacOS\//.test(exe) && !/Helper/.test(exe)) return p.pid;
+    if (p.ppid <= 1) return undefined;
+    p = procs.get(p.ppid);
+  }
+  return undefined;
+}
+
+/** The window of the host app that shows this project. */
+function pickWindow(windows: RuntimeWindow[], cwd: string, project: string): RuntimeWindow | undefined {
+  if (windows.length <= 1) return windows[0];
+  const home = homedir();
+  const tilde = cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+  const score = (w: RuntimeWindow) => {
+    const t = w.title ?? "";
+    if (project && (t.endsWith(`— ${project}`) || t.endsWith(`- ${project}`))) return 4;
+    if (t.includes(cwd) || t.includes(tilde)) return 3;
+    if (project && t.includes(project)) return 2;
+    return 0;
+  };
+  let best: RuntimeWindow | undefined;
+  let bestScore = 0;
+  for (const w of windows) {
+    const s = score(w);
+    if (s > bestScore) {
+      best = w;
+      bestScore = s;
+    }
+  }
+  return best ?? windows[0];
+}
+
+function claudeState(
+  s: ClaudeSessionFile,
+  ev: AgentEvent | undefined,
+  seen: { map: Record<string, number>; since: number },
+): { state: AgentState; since?: number; message?: string } {
+  const prompted = s.promptedAt ?? 0;
+  if (ev?.event === "Notification" && ev.at >= prompted) {
+    return { state: "needs-input", since: ev.at, message: ev.message };
+  }
+  if (s.status === "busy") return { state: "working", since: s.statusUpdatedAt };
+  const finishedAt = s.statusUpdatedAt ?? 0;
+  const seenAt = Math.max(seen.map[s.sessionId] ?? 0, seen.since);
+  if (prompted && finishedAt >= prompted && finishedAt > seenAt) return { state: "done", since: finishedAt };
+  return { state: "idle", since: s.statusUpdatedAt };
+}
+
+export async function listAgents(): Promise<Agent[]> {
+  const [sessions, procs, windows, seen] = await Promise.all([
+    claudeSessions(),
+    processes(),
+    listWindows().catch(() => [] as RuntimeWindow[]),
+    loadSeen(),
+  ]);
+
+  const agents: Agent[] = [];
+
+  for (const s of sessions) {
+    const ev = await readAgentEvent(s.sessionId);
+    const { state, since, message } = claudeState(s, ev, seen);
+    const project = basename(s.cwd);
+    agents.push({
+      id: s.sessionId,
+      kind: "claude",
+      kindLabel: "Claude Code",
+      name: s.name || project,
+      cwd: s.cwd,
+      project,
+      state,
+      stateSince: since,
+      message,
+      pid: s.pid,
+      entrypoint: s.entrypoint,
+    });
+  }
+
+  const claudePids = new Set(sessions.map((s) => s.pid));
+  for (const p of procs.values()) {
+    if (claudePids.has(p.pid)) continue;
+    const kind = otherAgentKind(p.args);
+    if (!kind) continue;
+    // Skip child processes of the same agent (wrappers that spawn the real binary).
+    const parent = procs.get(p.ppid);
+    if (parent && otherAgentKind(parent.args) === kind) continue;
+    const cwd = (await processCwd(p.pid)) ?? "";
+    const project = cwd ? basename(cwd) : kind;
+    agents.push({
+      id: `${kind}-${p.pid}`,
+      kind,
+      kindLabel: OTHER_AGENTS[kind],
+      name: project,
+      cwd,
+      project,
+      state: "running",
+      pid: p.pid,
+    });
+  }
+
+  for (const a of agents) {
+    const host = hostAppPid(a.pid, procs);
+    if (!host) continue;
+    const appWindows = windows.filter((w) => w.pid === host);
+    const win = pickWindow(appWindows, a.cwd, a.project);
+    a.hostApp = { pid: host, bundleId: win?.app.bundleId, name: win?.app.name };
+    a.window = win;
+    a.workspace = win?.workspace;
+  }
+
+  return agents.sort(
+    (a, b) =>
+      STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) ||
+      // Within a state: waiting longest first for states that need you, most recent first otherwise.
+      (a.state === "needs-input" || a.state === "done"
+        ? (a.stateSince ?? 0) - (b.stateSince ?? 0)
+        : (b.stateSince ?? 0) - (a.stateSince ?? 0)),
+  );
+}
+
+// ---------- focusing ----------
+
+/** Switch to the agent's workspace and window, and for Claude in VS Code, open its session tab. */
+export async function focusAgent(a: Agent): Promise<void> {
+  if (a.window) {
+    if (a.workspace) await focusWorkspace(a.workspace.rawName);
+    await windowAction("focus", a.window.id);
+  } else if (a.hostApp?.bundleId) {
+    await exec("/usr/bin/open", ["-b", a.hostApp.bundleId]);
+  }
+  if (a.kind === "claude" && a.entrypoint === "claude-vscode") {
+    await exec("/usr/bin/open", [`vscode://anthropic.claude-code/open?session=${encodeURIComponent(a.id)}`]).catch(
+      () => undefined,
+    );
+  }
+  await markSeen(a.id);
+}
+
+// ---------- helpers for views ----------
+
+export function needsYou(a: Agent): boolean {
+  return a.state === "needs-input" || a.state === "done";
+}
+
+export function since(ms?: number): string {
+  if (!ms) return "";
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h${m % 60 ? ` ${m % 60}m` : ""}`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+export function workspaceText(a: Agent): string {
+  const ws = a.workspace;
+  if (!ws) return "";
+  return ws.displayName && ws.displayName !== ws.rawName ? ws.displayName : `#${ws.rawName}`;
+}
+
+/** Path of a Claude session transcript, if it can be found. */
+export async function claudeTranscript(a: Agent): Promise<string | undefined> {
+  if (a.kind !== "claude") return undefined;
+  const projects = join(homedir(), ".claude", "projects");
+  const guess = join(projects, a.cwd.replace(/[^A-Za-z0-9]/g, "-"), `${a.id}.jsonl`);
+  if (await stat(guess).catch(() => undefined)) return guess;
+  const dirs = await readdir(projects).catch(() => [] as string[]);
+  for (const d of dirs) {
+    const p = join(projects, d, `${a.id}.jsonl`);
+    if (await stat(p).catch(() => undefined)) return p;
+  }
+  return undefined;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((c) => c && typeof c === "object" && (c as { type?: string }).type === "text")
+      .map((c) => (c as { text?: string }).text ?? "")
+      .join("\n");
+  }
+  return "";
+}
+
+/** The last prompt and the last answer of a Claude session, read from the end of its transcript. */
+export async function lastExchange(a: Agent): Promise<{ prompt?: string; reply?: string } | undefined> {
+  const path = await claudeTranscript(a);
+  if (!path) return undefined;
+  const fh = await open(path, "r");
+  try {
+    const size = (await fh.stat()).size;
+    const len = Math.min(size, 512 * 1024);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const lines = buf.toString("utf8").split("\n").reverse();
+    let prompt: string | undefined;
+    let reply: string | undefined;
+    for (const line of lines) {
+      if (prompt && reply) break;
+      let entry: { type?: string; isMeta?: boolean; message?: { content?: unknown } };
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const text = textOf(entry.message?.content).trim();
+      if (!text) continue;
+      if (entry.type === "assistant" && !reply) reply = text;
+      else if (entry.type === "user" && !entry.isMeta && !prompt && !text.startsWith("<")) prompt = text;
+    }
+    return { prompt, reply };
+  } finally {
+    await fh.close();
+  }
+}
