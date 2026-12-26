@@ -4,7 +4,7 @@ import { open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { RuntimeWindow, WorkspaceRef, focusWorkspace, listWindows, windowAction } from "./cli";
+import { RuntimeWindow, WorkspaceRef, focusWorkspace, focusedWindow, listWindows, windowAction } from "./cli";
 
 const exec = promisify(execFile);
 
@@ -99,6 +99,8 @@ export interface AgentEvent {
   event: string;
   at: number;
   message?: string;
+  /** Set by the hook when the user was looking at the session as the event happened. */
+  focused?: boolean;
 }
 
 interface Proc {
@@ -251,7 +253,10 @@ function claudeState(
   }
   if (s.status === "busy") return { state: "working", since: s.statusUpdatedAt };
   const finishedAt = s.statusUpdatedAt ?? 0;
-  const seenAt = Math.max(seen.map[s.sessionId] ?? 0, seen.since);
+  // A session that finished while you were looking at it counts as seen (the registry's
+  // status is written a moment after the Stop hook, hence the margin).
+  const watchedAt = ev?.event === "Stop" && ev.focused ? ev.at + 10_000 : 0;
+  const seenAt = Math.max(seen.map[s.sessionId] ?? 0, seen.since, watchedAt);
   if (prompted && finishedAt >= prompted && finishedAt > seenAt) return { state: "done", since: finishedAt };
   if (s.statusUpdatedAt && Date.now() - s.statusUpdatedAt > staleAfterMs()) {
     return { state: "stale", since: s.statusUpdatedAt };
@@ -334,6 +339,39 @@ export async function listAgents(): Promise<Agent[]> {
         ? (a.stateSince ?? 0) - (b.stateSince ?? 0)
         : (b.stateSince ?? 0) - (a.stateSince ?? 0)),
   );
+}
+
+// ---------- are you looking at it? ----------
+
+/** Seconds since the last keyboard or mouse input. */
+async function idleSeconds(): Promise<number> {
+  try {
+    const { stdout } = await exec("/usr/sbin/ioreg", ["-c", "IOHIDSystem", "-d", "4"]);
+    const m = /"HIDIdleTime"\s*=\s*(\d+)/.exec(stdout);
+    return m ? Number(m[1]) / 1e9 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Whether the user is looking at this agent right now: at the keyboard, its window focused and,
+ * for a Claude session in VS Code, its tab the active one (VS Code titles read "<tab> — <folder>",
+ * long tab titles end with an ellipsis). Mirrors the check in the hook script.
+ */
+export async function isWatching(a: Agent): Promise<boolean> {
+  if (!a.window) return false;
+  const [win, idle] = await Promise.all([focusedWindow(), idleSeconds()]);
+  if (!win || win.id !== a.window.id || idle > 60) return false;
+  if (a.entrypoint !== "claude-vscode" || !a.name || a.name === a.project) return true;
+  const title = win.title ?? "";
+  const at = title.lastIndexOf(" — ");
+  const tab = (at >= 0 ? title.slice(0, at) : title).trim();
+  if (tab.endsWith("…")) {
+    const short = tab.slice(0, -1).trimEnd();
+    return short.length >= 4 && a.name.startsWith(short);
+  }
+  return tab === a.name;
 }
 
 // ---------- focusing ----------

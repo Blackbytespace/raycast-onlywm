@@ -17,7 +17,9 @@ import {
   STATE_ORDER,
   STATE_TITLES,
   focusAgent,
+  isWatching,
   listAgents,
+  markSeen,
   needsYou,
   since,
   workspaceText,
@@ -38,7 +40,8 @@ async function pollNotify(agents: Agent[]) {
   }
   for (const a of agents) {
     if (prev[a.id] === "working" && (a.state === "done" || a.state === "idle")) {
-      notify(agentLabel(a), "Finished", a.project);
+      if (await isWatching(a)) await markSeen(a.id);
+      else notify(agentLabel(a), "Finished", a.project);
     }
   }
   await LocalStorage.setItem(PREV_KEY, JSON.stringify(Object.fromEntries(agents.map((a) => [a.id, a.state]))));

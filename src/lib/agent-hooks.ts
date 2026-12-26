@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -38,34 +38,114 @@ event = data.get("hook_event_name")
 if not sid or not event:
     sys.exit(0)
 
+notify = event in ("Notification", "Stop") and not data.get("stop_hook_active")
+
+cwd = data.get("cwd") or ""
+project = os.path.basename(cwd.rstrip("/"))
+name = None
+entrypoint = None
+if notify:
+    sessions = os.path.expanduser("~/.claude/sessions")
+    try:
+        for fn in os.listdir(sessions):
+            if fn.endswith(".json"):
+                try:
+                    with open(os.path.join(sessions, fn)) as f:
+                        s = json.load(f)
+                    if s.get("sessionId") == sid:
+                        name = s.get("name")
+                        entrypoint = s.get("entrypoint")
+                        break
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def run(args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=2).stdout
+    except Exception:
+        return ""
+
+
+def idle_seconds():
+    for line in run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-d", "4"]).splitlines():
+        if "HIDIdleTime" in line:
+            try:
+                return int(line.rsplit("=", 1)[1].strip()) / 1e9
+            except Exception:
+                return 0
+    return 0
+
+
+def host_app_pid():
+    # First ancestor that is a macOS app's main executable (VS Code, a terminal...).
+    parents = {}
+    for line in run(["/bin/ps", "-axo", "pid=,ppid=,comm="]).splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            parents[int(parts[0])] = (int(parts[1]), parts[2])
+    pid = os.getppid()
+    for _ in range(40):
+        if pid not in parents:
+            return None
+        ppid, comm = parents[pid]
+        if ".app/Contents/MacOS/" in comm and "Helper" not in comm:
+            return pid
+        if ppid <= 1:
+            return None
+        pid = ppid
+    return None
+
+
+def watching():
+    # True when the session's window is focused (and, in VS Code, its tab is the active one)
+    # and the user is at the keyboard.
+    if idle_seconds() > 60:
+        return False
+    cli = next((p for p in ("/opt/homebrew/bin/omniwmctl", "/usr/local/bin/omniwmctl",
+                            "/Applications/OmniWM.app/Contents/MacOS/omniwmctl") if os.path.exists(p)), None)
+    if not cli:
+        return False
+    try:
+        win = json.loads(run([cli, "query", "focused-window", "--format", "json"]))["result"]["payload"]["window"]
+    except Exception:
+        return False
+    if not win or win.get("pid") != host_app_pid():
+        return False
+    if entrypoint != "claude-vscode":
+        return True
+    # VS Code titles read "<active tab> — <folder>"; long tab titles end with an ellipsis.
+    title = win.get("title") or ""
+    tab, sep, root = title.rpartition(" — ")
+    if not sep:
+        tab, root = title, ""
+    if root and root != project and ("/" + root + "/") not in (cwd + "/"):
+        return False
+    if not name:
+        return True
+    tab = tab.strip()
+    if tab.endswith("…"):
+        short = tab[:-1].rstrip()
+        return len(short) >= 4 and name.startswith(short)
+    return tab == name
+
+
+focused = notify and watching()
+
 base = os.path.expanduser("~/.config/onlywm/agents")
 os.makedirs(base, exist_ok=True)
 record = {"event": event, "at": int(time.time() * 1000), "message": data.get("message")}
+if focused:
+    record["focused"] = True
 tmp = os.path.join(base, sid + ".tmp")
 with open(tmp, "w") as f:
     json.dump(record, f)
 os.replace(tmp, os.path.join(base, sid + ".json"))
 
-if event not in ("Notification", "Stop") or data.get("stop_hook_active"):
+if not notify or focused:
     sys.exit(0)
-
-cwd = data.get("cwd") or ""
-project = os.path.basename(cwd.rstrip("/"))
-name = None
-sessions = os.path.expanduser("~/.claude/sessions")
-try:
-    for fn in os.listdir(sessions):
-        if fn.endswith(".json"):
-            try:
-                with open(os.path.join(sessions, fn)) as f:
-                    s = json.load(f)
-                if s.get("sessionId") == sid:
-                    name = s.get("name")
-                    break
-            except Exception:
-                pass
-except Exception:
-    pass
 
 def q(s):
     return '"' + str(s).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"') + '"'
@@ -138,7 +218,12 @@ export async function hooksInstalled(path = CLAUDE_SETTINGS): Promise<boolean> {
   try {
     const { settings } = await readSettings(path);
     const ok = Object.keys(EVENTS).every((e) => settings.hooks?.[e]?.some((g) => g.hooks?.some(isOurs)));
-    return ok && !!(await stat(SCRIPT_PATH).catch(() => undefined));
+    if (!ok) return false;
+    const current = await readFile(SCRIPT_PATH, "utf8").catch(() => undefined);
+    if (current === undefined) return false;
+    // Keep the installed script in step with this version of the extension.
+    if (current !== SCRIPT) await writeFile(SCRIPT_PATH, SCRIPT, { mode: 0o755 });
+    return true;
   } catch {
     return false;
   }
