@@ -305,7 +305,7 @@
       "description": "Agents whose context is at least this many tokens are shown in orange.",
       "type": "textfield",
       "required": false,
-      "default": "80000"
+      "default": "150000"
     },
     {
       "name": "contextBigAt",
@@ -313,7 +313,7 @@
       "description": "Agents whose context is at least this many tokens are shown in red: consider resetting them.",
       "type": "textfield",
       "required": false,
-      "default": "160000"
+      "default": "280000"
     }
   ],
   "dependencies": {

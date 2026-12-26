@@ -55,8 +55,8 @@ function prefNumber(raw: unknown, fallback: number): number {
 
 export function contextLevel(tokens: number): ContextLevel {
   const prefs = getPreferenceValues<Preferences>();
-  const big = prefNumber(prefs.contextBigAt, 160_000);
-  const medium = Math.min(prefNumber(prefs.contextMediumAt, 80_000), big);
+  const big = prefNumber(prefs.contextBigAt, 280_000);
+  const medium = Math.min(prefNumber(prefs.contextMediumAt, 150_000), big);
   return tokens >= big ? "big" : tokens >= medium ? "medium" : "small";
 }
 
