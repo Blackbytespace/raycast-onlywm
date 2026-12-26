@@ -51,6 +51,7 @@ export interface RuntimeWindow {
   display?: { id: string; name: string };
   workspace?: WorkspaceRef;
   mode: "tiling" | "floating";
+  frame?: { x: number; y: number; width: number; height: number };
   isFocused: boolean;
   isVisible: boolean;
   isFullscreen: boolean;

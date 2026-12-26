@@ -83,13 +83,26 @@ async function writeWorkspaces(loc: Located, workspaces: WorkspaceConfig[]): Pro
   const next = spliceWorkspaces(loc, workspaces);
   // Sanity check: the new file must parse back to the same workspaces.
   const check = locateWorkspaces(next);
-  if (JSON.stringify(check.workspaces) !== JSON.stringify(JSON.parse(JSON.stringify(workspaces)))) {
+  if (canonical(check.workspaces) !== canonical(workspaces)) {
     throw new Error("Internal error: serialized workspaces did not round-trip. Nothing was written.");
   }
   await copyFile(path, `${path}.bak`);
   const tmp = `${path}.raycast-tmp`;
   await writeFile(tmp, next, "utf8");
   await rename(tmp, path);
+}
+
+/** JSON with object keys sorted, so key order does not affect comparison. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, (v as Record<string, unknown>)[k]]),
+        )
+      : v,
+  );
 }
 
 function validate(workspaces: WorkspaceConfig[]) {

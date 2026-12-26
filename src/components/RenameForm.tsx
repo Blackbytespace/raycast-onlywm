@@ -1,8 +1,8 @@
 import {
   Action,
   ActionPanel,
-  Form,
   Icon,
+  List,
   Toast,
   closeMainWindow,
   popToRoot,
@@ -10,10 +10,15 @@ import {
   showToast,
   useNavigation,
 } from "@raycast/api";
+import { useState } from "react";
 import { errorMessage } from "../lib/cli";
 import { RenameTarget, renameDisplayName } from "../lib/rename";
 import { verifyApplied } from "../lib/reload";
 
+/**
+ * Rename a workspace: type the new name in the search bar and press Enter.
+ * A List is used instead of a Form so that plain Enter submits.
+ */
 export default function RenameForm(props: {
   target: RenameTarget;
   /** Current label shown in the bar. */
@@ -24,13 +29,19 @@ export default function RenameForm(props: {
   /** Root command: close Raycast on success instead of popping back. */
   standalone?: boolean;
 }) {
-  const { target, label, configDisplayName, onDone, standalone } = props;
+  const { target, label, onDone, standalone } = props;
   const { pop } = useNavigation();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const typed = text.trim();
+  const hasCustomName = label !== target.name;
 
-  async function submit(values: { displayName: string }) {
+  async function submit(value: string) {
+    if (busy) return;
+    setBusy(true);
     const toast = await showToast({ style: Toast.Style.Animated, title: "Renaming…" });
     try {
-      const { shown, live } = await renameDisplayName(target, values.displayName);
+      const { shown, live } = await renameDisplayName(target, value);
       await toast.hide();
       if (standalone) {
         await showHUD(`Renamed to ${shown}`);
@@ -53,27 +64,49 @@ export default function RenameForm(props: {
       toast.style = Toast.Style.Failure;
       toast.title = "Could not rename workspace";
       toast.message = errorMessage(e);
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <Form
+    <List
+      isLoading={busy}
       navigationTitle={`Rename ${label}`}
-      actions={
-        <ActionPanel>
-          <Action.SubmitForm title="Rename Workspace" icon={Icon.Pencil} onSubmit={submit} />
-        </ActionPanel>
-      }
+      searchBarPlaceholder={`New name for “${label}”, then press Enter`}
+      searchText={text}
+      onSearchTextChange={setText}
+      filtering={false}
     >
-      <Form.TextField
-        id="displayName"
-        title="Display Name"
-        placeholder={target.name}
-        defaultValue={configDisplayName ?? (label !== target.name ? label : "")}
-        info="The label shown in the workspace bar. Leave empty to show the internal name."
-        autoFocus
+      <List.EmptyView
+        icon={Icon.Pencil}
+        title={`Type a new name for “${label}”`}
+        description={`Internal name: ${target.name}. Press Enter to rename.`}
       />
-      <Form.Description title="Internal Name" text={`${target.name} (use Edit Workspace to change it)`} />
-    </Form>
+      {typed && (
+        <List.Item
+          title={`Rename to “${typed}”`}
+          subtitle={`was ${label}`}
+          icon={Icon.Pencil}
+          actions={
+            <ActionPanel>
+              <Action title="Rename Workspace" icon={Icon.Pencil} onAction={() => submit(typed)} />
+            </ActionPanel>
+          }
+        />
+      )}
+      {hasCustomName && (
+        <List.Item
+          title="Clear Display Name"
+          subtitle={`show “${target.name}”`}
+          icon={Icon.Eraser}
+          actions={
+            <ActionPanel>
+              <Action title="Clear Display Name" icon={Icon.Eraser} onAction={() => submit("")} />
+            </ActionPanel>
+          }
+        />
+      )}
+    </List>
   );
 }

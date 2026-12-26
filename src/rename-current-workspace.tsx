@@ -1,5 +1,5 @@
 import { Detail, LaunchProps, Toast, closeMainWindow, popToRoot, showHUD, showToast } from "@raycast/api";
-import { useCachedPromise } from "@raycast/utils";
+import { usePromise } from "@raycast/utils";
 import { useEffect, useRef } from "react";
 import RenameForm from "./components/RenameForm";
 import { errorMessage, listWorkspaces } from "./lib/cli";
@@ -17,12 +17,12 @@ async function loadCurrent() {
 
 export default function Command(props: LaunchProps<{ arguments: Arguments.RenameCurrentWorkspace }>) {
   const quickName = props.arguments.name?.trim();
-  const { data, isLoading, error } = useCachedPromise(loadCurrent, [], { keepPreviousData: false });
+  const { data, isLoading, error } = usePromise(loadCurrent, []);
   const done = useRef(false);
 
   // With a name argument, rename right away and close.
   useEffect(() => {
-    if (!quickName || !data || done.current) return;
+    if (!quickName || isLoading || !data || done.current) return;
     done.current = true;
     (async () => {
       try {
@@ -34,7 +34,7 @@ export default function Command(props: LaunchProps<{ arguments: Arguments.Rename
         await showToast({ style: Toast.Style.Failure, title: "Could not rename workspace", message: errorMessage(e) });
       }
     })();
-  }, [quickName, data]);
+  }, [quickName, data, isLoading]);
 
   if (error) return <Detail markdown={`# Could not read the current workspace\n\n${error.message}`} />;
   if (quickName || isLoading || !data) return <Detail isLoading markdown="" />;
