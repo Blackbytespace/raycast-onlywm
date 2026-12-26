@@ -14,13 +14,15 @@ import {
 } from "@raycast/api";
 import { useCachedPromise, usePromise } from "@raycast/utils";
 import { useEffect, useState } from "react";
-import { errorMessage } from "./lib/cli";
+import { errorMessage, focusWorkspace, windowAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
 import {
   Agent,
   STATE_ORDER,
   STATE_TITLES,
+  canClose,
   claudeTranscript,
+  closeAgent,
   focusAgent,
   lastExchange,
   listAgents,
@@ -29,7 +31,7 @@ import {
   workspaceText,
 } from "./lib/agents";
 import { CLAUDE_SETTINGS, hooksInstalled, installHooks, uninstallHooks } from "./lib/agent-hooks";
-import { STATE_COLORS, STATE_ICONS, agentLabel } from "./lib/agent-ui";
+import { STATE_COLORS, STATE_ICONS, agentLabel, contextInfo } from "./lib/agent-ui";
 
 const REFRESH_MS = 5000;
 
@@ -47,6 +49,7 @@ function quote(text: string): string {
 
 function AgentDetail({ a }: { a: Agent }) {
   const { data, isLoading } = usePromise(lastExchange, [a], { failureToastOptions: undefined });
+  const ctx = contextInfo(a);
   const parts: string[] = [];
   if (a.message) parts.push(`**Waiting for you:** ${a.message}`);
   if (data?.prompt) parts.push(`### Last prompt\n\n${quote(clip(data.prompt, 1200))}`);
@@ -63,6 +66,14 @@ function AgentDetail({ a }: { a: Agent }) {
             <List.Item.Detail.Metadata.TagList.Item text={STATE_TITLES[a.state]} color={STATE_COLORS[a.state]} />
           </List.Item.Detail.Metadata.TagList>
           {a.stateSince ? <List.Item.Detail.Metadata.Label title="Since" text={`${since(a.stateSince)} ago`} /> : null}
+          {ctx && (
+            <List.Item.Detail.Metadata.TagList title="Context">
+              <List.Item.Detail.Metadata.TagList.Item
+                text={`${a.contextTokens!.toLocaleString("en-US")} tokens`}
+                color={ctx.color}
+              />
+            </List.Item.Detail.Metadata.TagList>
+          )}
           <List.Item.Detail.Metadata.Label title="Agent" text={a.kindLabel} />
           <List.Item.Detail.Metadata.Label title="Folder" text={a.cwd || "—"} />
           <List.Item.Detail.Metadata.Label title="Workspace" text={workspaceText(a) || "—"} />
@@ -90,6 +101,64 @@ export default function Command() {
   }, [revalidate]);
 
   const agents = data?.agents ?? [];
+  const stale = agents.filter((a) => a.state === "stale" && canClose(a));
+
+  async function closeOne(a: Agent) {
+    const ok = await confirmAlert({
+      title: `Close "${agentLabel(a)}"?`,
+      message:
+        "Stops this Claude session. The conversation is saved and can be reopened from Claude's history. Close its tab in VS Code afterwards.",
+      primaryAction: { title: "Close Session", style: Alert.ActionStyle.Destructive },
+    });
+    if (!ok) return;
+    const toast = await showToast({ style: Toast.Style.Animated, title: "Closing session…" });
+    try {
+      const stopped = await closeAgent(a);
+      toast.style = stopped ? Toast.Style.Success : Toast.Style.Failure;
+      toast.title = stopped ? `Closed ${agentLabel(a)}` : "The session did not stop";
+      if (stopped && a.window) {
+        toast.message = "Close its tab in VS Code";
+        toast.primaryAction = {
+          title: "Show Window",
+          onAction: async () => {
+            if (a.workspace) await focusWorkspace(a.workspace.rawName);
+            await windowAction("focus", a.window!.id);
+          },
+        };
+      }
+    } catch (e) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "Could not close session";
+      toast.message = errorMessage(e);
+    }
+    revalidate();
+  }
+
+  async function closeStale() {
+    if (!stale.length) return;
+    const names = stale.map((a) => `• ${agentLabel(a)} (${a.project}, ${since(a.stateSince)})`);
+    const ok = await confirmAlert({
+      title: `Close ${stale.length} stale session${stale.length > 1 ? "s" : ""}?`,
+      message: `${names.slice(0, 15).join("\n")}${names.length > 15 ? `\n…and ${names.length - 15} more` : ""}\n\nConversations are saved and can be reopened from Claude's history. Close their tabs in VS Code afterwards.`,
+      primaryAction: { title: "Close All", style: Alert.ActionStyle.Destructive },
+    });
+    if (!ok) return;
+    const toast = await showToast({ style: Toast.Style.Animated, title: `Closing ${stale.length} sessions…` });
+    let closed = 0;
+    const failed: string[] = [];
+    for (const a of stale) {
+      try {
+        if (await closeAgent(a)) closed++;
+        else failed.push(agentLabel(a));
+      } catch {
+        failed.push(agentLabel(a));
+      }
+    }
+    toast.style = failed.length ? Toast.Style.Failure : Toast.Style.Success;
+    toast.title = `Closed ${closed} session${closed === 1 ? "" : "s"}`;
+    toast.message = failed.length ? `Could not close: ${failed.join(", ")}` : "Close their tabs in VS Code";
+    revalidate();
+  }
 
   async function toggleHooks() {
     try {
@@ -153,11 +222,18 @@ export default function Command() {
                 title={agentLabel(a)}
                 subtitle={showDetail ? undefined : a.project !== a.name ? a.project : undefined}
                 icon={STATE_ICONS[a.state]}
-                keywords={[a.project, a.kindLabel, a.workspace?.displayName ?? "", a.workspace?.rawName ?? ""]}
+                keywords={[
+                  a.project,
+                  a.kindLabel,
+                  a.workspace?.displayName ?? "",
+                  a.workspace?.rawName ?? "",
+                  contextInfo(a) ? `${contextInfo(a)!.level}-context` : "",
+                ]}
                 accessories={
                   showDetail
-                    ? [{ text: workspaceText(a) }]
+                    ? [...contextAccessory(a), { text: workspaceText(a) }]
                     : [
+                        ...contextAccessory(a),
                         ...(a.message ? [{ icon: Icon.SpeechBubble, tooltip: a.message }] : []),
                         {
                           icon: appIcon(data?.paths, a.hostApp?.bundleId),
@@ -206,6 +282,28 @@ export default function Command() {
                         />
                       )}
                     </ActionPanel.Section>
+                    {(canClose(a) || stale.length > 0) && (
+                      <ActionPanel.Section>
+                        {canClose(a) && (
+                          <Action
+                            title="Close Session"
+                            icon={Icon.XMarkCircle}
+                            style={Action.Style.Destructive}
+                            shortcut={{ modifiers: ["ctrl"], key: "x" }}
+                            onAction={() => closeOne(a)}
+                          />
+                        )}
+                        {stale.length > 0 && (
+                          <Action
+                            title={`Close ${stale.length} Stale Session${stale.length > 1 ? "s" : ""}`}
+                            icon={Icon.Trash}
+                            style={Action.Style.Destructive}
+                            shortcut={{ modifiers: ["ctrl", "shift"], key: "x" }}
+                            onAction={closeStale}
+                          />
+                        )}
+                      </ActionPanel.Section>
+                    )}
                     <ActionPanel.Section>
                       {a.cwd && <Action.ShowInFinder title="Open Folder" path={a.cwd} />}
                       {a.cwd && (
@@ -240,6 +338,11 @@ export default function Command() {
       {!isLoading && agents.length === 0 && <List.EmptyView icon={Icon.Terminal} title="No agents running" />}
     </List>
   );
+}
+
+function contextAccessory(a: Agent): List.Item.Accessory[] {
+  const ctx = contextInfo(a);
+  return ctx ? [{ tag: { value: ctx.text, color: ctx.color }, tooltip: ctx.tooltip }] : [];
 }
 
 function OpenTranscript({ a }: { a: Agent }) {

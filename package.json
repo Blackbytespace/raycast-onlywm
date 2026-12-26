@@ -290,6 +290,30 @@
       "type": "textfield",
       "required": false,
       "default": "~/.config/omniwm/settings.luau"
+    },
+    {
+      "name": "staleAfterHours",
+      "title": "Stale Agents After (Hours)",
+      "description": "Idle agents older than this are grouped as Stale, out of the main menu bar view, and can be closed together.",
+      "type": "textfield",
+      "required": false,
+      "default": "6"
+    },
+    {
+      "name": "contextMediumAt",
+      "title": "Medium Context From (Tokens)",
+      "description": "Agents whose context is at least this many tokens are shown in orange.",
+      "type": "textfield",
+      "required": false,
+      "default": "80000"
+    },
+    {
+      "name": "contextBigAt",
+      "title": "Big Context From (Tokens)",
+      "description": "Agents whose context is at least this many tokens are shown in red: consider resetting them.",
+      "type": "textfield",
+      "required": false,
+      "default": "160000"
     }
   ],
   "dependencies": {

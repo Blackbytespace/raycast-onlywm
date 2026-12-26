@@ -23,7 +23,7 @@ import {
   workspaceText,
 } from "./lib/agents";
 import { hooksInstalled, installHooks } from "./lib/agent-hooks";
-import { STATE_ICONS, agentLabel, notify } from "./lib/agent-ui";
+import { STATE_ICONS, agentLabel, contextInfo, notify } from "./lib/agent-ui";
 
 const PREV_KEY = "agent-previous-states";
 
@@ -57,15 +57,27 @@ function menuIcon(agents: Agent[]) {
   return Icon.Terminal;
 }
 
+function bigCount(list: Agent[]): number {
+  return list.filter((a) => contextInfo(a)?.level === "big").length;
+}
+
 function AgentItem({ a, onDone }: { a: Agent; onDone: () => void }) {
   const ws = workspaceText(a);
-  const subtitle = [a.project !== a.name ? a.project : "", ws, since(a.stateSince)].filter(Boolean).join(" · ");
+  const ctx = contextInfo(a);
+  const subtitle = [
+    a.project !== a.name ? a.project : "",
+    ws,
+    since(a.stateSince),
+    ctx ? `${ctx.text}${ctx.level === "big" ? " ⚠︎" : ""}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <MenuBarExtra.Item
       title={agentLabel(a)}
       subtitle={subtitle}
       icon={STATE_ICONS[a.state]}
-      tooltip={a.message ?? a.cwd}
+      tooltip={[a.message ?? a.cwd, ctx?.tooltip].filter(Boolean).join("\n")}
       onAction={async () => {
         try {
           await focusAgent(a);
@@ -91,7 +103,7 @@ export default function Command() {
       isLoading={isLoading}
     >
       {agents.length === 0 && !isLoading && <MenuBarExtra.Item title="No agents running" />}
-      {STATE_ORDER.filter((s) => s !== "idle").map((state) => {
+      {STATE_ORDER.filter((s) => s !== "idle" && s !== "stale").map((state) => {
         const list = agents.filter((a) => a.state === state);
         if (!list.length) return null;
         return (
@@ -102,18 +114,32 @@ export default function Command() {
           </MenuBarExtra.Section>
         );
       })}
-      {agents.some((a) => a.state === "idle") && (
+      {(["idle", "stale"] as const).some((st) => agents.some((a) => a.state === st)) && (
         <MenuBarExtra.Section>
-          <MenuBarExtra.Submenu
-            title={`Idle (${agents.filter((a) => a.state === "idle").length})`}
-            icon={STATE_ICONS.idle}
-          >
-            {agents
-              .filter((a) => a.state === "idle")
-              .map((a) => (
-                <AgentItem key={a.id} a={a} onDone={revalidate} />
-              ))}
-          </MenuBarExtra.Submenu>
+          {(["idle", "stale"] as const).map((st) => {
+            const list = agents.filter((a) => a.state === st);
+            if (!list.length) return null;
+            return (
+              <MenuBarExtra.Submenu
+                key={st}
+                title={`${STATE_TITLES[st]} (${list.length}${bigCount(list) ? ` · ${bigCount(list)} big` : ""})`}
+                icon={STATE_ICONS[st]}
+              >
+                {list.map((a) => (
+                  <AgentItem key={a.id} a={a} onDone={revalidate} />
+                ))}
+                {st === "stale" && (
+                  <MenuBarExtra.Section>
+                    <MenuBarExtra.Item
+                      title="Review and Close Stale Sessions…"
+                      icon={Icon.Trash}
+                      onAction={() => launchCommand({ name: "agents", type: LaunchType.UserInitiated })}
+                    />
+                  </MenuBarExtra.Section>
+                )}
+              </MenuBarExtra.Submenu>
+            );
+          })}
         </MenuBarExtra.Section>
       )}
       <MenuBarExtra.Section>

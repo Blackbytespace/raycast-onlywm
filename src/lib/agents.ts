@@ -1,6 +1,6 @@
-import { LocalStorage } from "@raycast/api";
+import { LocalStorage, getPreferenceValues } from "@raycast/api";
 import { execFile } from "node:child_process";
-import { open, readFile, readdir, stat } from "node:fs/promises";
+import { open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -8,7 +8,7 @@ import { RuntimeWindow, WorkspaceRef, focusWorkspace, listWindows, windowAction 
 
 const exec = promisify(execFile);
 
-export type AgentState = "needs-input" | "done" | "working" | "idle" | "running";
+export type AgentState = "needs-input" | "done" | "working" | "idle" | "stale" | "running";
 
 export interface Agent {
   /** Claude session id, or `<kind>-<pid>` for other agents. */
@@ -27,12 +27,14 @@ export interface Agent {
   pid: number;
   /** Claude only: how the session was started (claude-vscode, cli…). */
   entrypoint?: string;
+  /** Claude only: tokens in the current context (from the last turn's usage). */
+  contextTokens?: number;
   hostApp?: { pid: number; bundleId?: string; name?: string };
   window?: RuntimeWindow;
   workspace?: WorkspaceRef;
 }
 
-export const STATE_ORDER: AgentState[] = ["needs-input", "done", "working", "running", "idle"];
+export const STATE_ORDER: AgentState[] = ["needs-input", "done", "working", "running", "idle", "stale"];
 
 export const STATE_TITLES: Record<AgentState, string> = {
   "needs-input": "Needs You",
@@ -40,7 +42,29 @@ export const STATE_TITLES: Record<AgentState, string> = {
   working: "Working",
   running: "Running",
   idle: "Idle",
+  stale: "Stale",
 };
+
+/** Idle agents older than this many ms are "stale" (preference, default 6 h). */
+export type ContextLevel = "small" | "medium" | "big";
+
+function prefNumber(raw: unknown, fallback: number): number {
+  const n = Number(String(raw ?? "").replace(/[\s_,']/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+export function contextLevel(tokens: number): ContextLevel {
+  const prefs = getPreferenceValues<Preferences>();
+  const big = prefNumber(prefs.contextBigAt, 160_000);
+  const medium = Math.min(prefNumber(prefs.contextMediumAt, 80_000), big);
+  return tokens >= big ? "big" : tokens >= medium ? "medium" : "small";
+}
+
+export function staleAfterMs(): number {
+  const raw = getPreferenceValues<Preferences>().staleAfterHours;
+  const hours = Number(String(raw ?? "").replace(",", "."));
+  return (Number.isFinite(hours) && hours > 0 ? hours : 6) * 3600_000;
+}
 
 export const CLAUDE_SESSIONS_DIR = join(homedir(), ".claude", "sessions");
 export const AGENT_EVENTS_DIR = join(homedir(), ".config", "onlywm", "agents");
@@ -229,6 +253,9 @@ function claudeState(
   const finishedAt = s.statusUpdatedAt ?? 0;
   const seenAt = Math.max(seen.map[s.sessionId] ?? 0, seen.since);
   if (prompted && finishedAt >= prompted && finishedAt > seenAt) return { state: "done", since: finishedAt };
+  if (s.statusUpdatedAt && Date.now() - s.statusUpdatedAt > staleAfterMs()) {
+    return { state: "stale", since: s.statusUpdatedAt };
+  }
   return { state: "idle", since: s.statusUpdatedAt };
 }
 
@@ -260,6 +287,12 @@ export async function listAgents(): Promise<Agent[]> {
       entrypoint: s.entrypoint,
     });
   }
+  await Promise.all(
+    agents.map(async (a) => {
+      const path = await claudeTranscript(a);
+      if (path) a.contextTokens = await readContextTokens(path).catch(() => undefined);
+    }),
+  );
 
   const claudePids = new Set(sessions.map((s) => s.pid));
   for (const p of procs.values()) {
@@ -321,6 +354,40 @@ export async function focusAgent(a: Agent): Promise<void> {
   await markSeen(a.id);
 }
 
+// ---------- closing ----------
+
+/** Agents that can be closed from here: Claude Code sessions that are not working or waiting. */
+export function canClose(a: Agent): boolean {
+  return a.kind === "claude" && (a.state === "idle" || a.state === "stale" || a.state === "done");
+}
+
+/**
+ * Stop an agent's process (SIGTERM, then SIGKILL after 3 s). Claude conversations are saved,
+ * so a closed session can be reopened from Claude's history. Returns true if it stopped.
+ */
+export async function closeAgent(a: Agent): Promise<boolean> {
+  if (!alive(a.pid)) return true;
+  if (a.kind === "claude") {
+    // Guard against pid reuse: the session file for this pid must still name this session.
+    const current = await readJson<ClaudeSessionFile>(join(CLAUDE_SESSIONS_DIR, `${a.pid}.json`));
+    if (current?.sessionId !== a.id) throw new Error("This session is no longer running under the same process");
+  }
+  process.kill(a.pid, "SIGTERM");
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    if (!alive(a.pid)) break;
+  }
+  if (alive(a.pid)) {
+    process.kill(a.pid, "SIGKILL");
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const stopped = !alive(a.pid);
+  if (stopped && a.kind === "claude") {
+    await rm(join(AGENT_EVENTS_DIR, `${a.id}.json`), { force: true });
+  }
+  return stopped;
+}
+
 // ---------- helpers for views ----------
 
 export function needsYou(a: Agent): boolean {
@@ -367,6 +434,46 @@ function textOf(content: unknown): string {
       .join("\n");
   }
   return "";
+}
+
+async function readTail(path: string, bytes: number): Promise<string> {
+  const fh = await open(path, "r");
+  try {
+    const size = (await fh.stat()).size;
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    return buf.toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
+interface Usage {
+  input_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+/** Tokens in the session's current context: the input of its last main-thread turn. */
+export async function readContextTokens(path: string): Promise<number | undefined> {
+  for (const bytes of [256 * 1024, 2 * 1024 * 1024]) {
+    const lines = (await readTail(path, bytes)).split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line.includes('"usage"')) continue;
+      let e: { type?: string; isSidechain?: boolean; message?: { usage?: Usage } };
+      try {
+        e = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const u = e.message?.usage;
+      if (e.type !== "assistant" || e.isSidechain || !u) continue;
+      return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    }
+  }
+  return undefined;
 }
 
 /** The last prompt and the last answer of a Claude session, read from the end of its transcript. */
