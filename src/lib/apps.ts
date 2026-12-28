@@ -1,18 +1,22 @@
 import { Icon, Image, getApplications } from "@raycast/api";
 
-let cache: Promise<Map<string, string>> | undefined;
+/** Bundle id → app path. A plain object, not a Map, so it survives Raycast's JSON cache. */
+export type AppPaths = Record<string, string>;
 
-/** Map of bundle id → app path, for app icons. */
-export function appPaths(): Promise<Map<string, string>> {
+let cache: Promise<AppPaths> | undefined;
+
+/** Bundle id → app path, for app icons. */
+export function appPaths(): Promise<AppPaths> {
   cache ??= getApplications().then(
-    (apps) => new Map(apps.filter((a) => a.bundleId).map((a) => [a.bundleId!, a.path])),
-    () => new Map(),
+    (apps) => Object.fromEntries(apps.filter((a) => a.bundleId).map((a) => [a.bundleId!, a.path])),
+    () => ({}),
   );
   return cache;
 }
 
-export function appIcon(paths: Map<string, string> | undefined, bundleId?: string): Image.ImageLike {
-  const path = bundleId ? paths?.get(bundleId) : undefined;
+export function appIcon(paths: AppPaths | undefined, bundleId?: string): Image.ImageLike {
+  // Older cached data may hold a Map turned into {} by JSON: a plain lookup is safe either way.
+  const path = bundleId && paths && typeof paths === "object" ? paths[bundleId] : undefined;
   return path ? { fileIcon: path } : Icon.AppWindow;
 }
 

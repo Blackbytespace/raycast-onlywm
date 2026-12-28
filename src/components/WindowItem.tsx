@@ -11,7 +11,7 @@ import {
   Keyboard,
 } from "@raycast/api";
 import { RuntimeWindow, listWorkspaces, markAction, windowAction } from "../lib/cli";
-import { appIcon } from "../lib/apps";
+import { AppPaths, appIcon } from "../lib/apps";
 import { createWindow } from "../lib/new-window";
 import { SCRATCHPAD_SLOTS, WorkspaceSubmenu, perform, workspaceLabel } from "../lib/actions";
 
@@ -19,7 +19,7 @@ export default function WindowItem(props: {
   w: RuntimeWindow;
   /** Show the workspace accessory (off when every window is in the same workspace). */
   showWorkspace?: boolean;
-  data: { workspaces: Awaited<ReturnType<typeof listWorkspaces>>; paths: Map<string, string> };
+  data: { workspaces: Awaited<ReturnType<typeof listWorkspaces>>; paths: AppPaths };
   revalidate: () => void;
 }) {
   const { w, data, revalidate, showWorkspace = true } = props;
