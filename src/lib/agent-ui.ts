@@ -1,6 +1,6 @@
 import { Color, Icon, Image } from "@raycast/api";
 import { execFile } from "node:child_process";
-import { Agent, AgentState, ContextLevel, contextLevel, measuredRemainingMs } from "./agents";
+import { Agent, AgentState, ContextLevel, contextLevel } from "./agents";
 
 export const STATE_ICONS: Record<AgentState, Image.ImageLike> = {
   "needs-input": { source: Icon.ExclamationMark, tintColor: Color.Orange },
@@ -70,33 +70,16 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
-/**
- * An agent's last progress report, for display: "45% · ~3m left". `step` is the PROGRESS report
- * (the step under way), `overall` the OVERALL one (the session's whole task). The time left is
- * measured from the agent's pace; its own estimate is the fallback until there is a pace to measure.
- */
-export function progressInfo(
-  a: Agent,
-  kind: "step" | "overall" = "step",
-): { tag: string; text: string; tooltip: string } | undefined {
-  const p = kind === "step" ? a.progress : a.overall;
-  if (!p || (a.state !== "working" && a.state !== "needs-input")) return undefined;
-  const now = Date.now();
-  const pct = `${Math.round(p.percent)}%`;
-  const measured = measuredRemainingMs(p, a.turnStart, now);
-  const guessed = p.estimateMs !== undefined ? p.estimateMs - (now - p.at) : undefined;
-  const remaining = p.percent >= 100 ? 0 : (measured ?? guessed);
-  let left = "";
-  if (p.percent >= 100) left = "finishing";
-  else if (remaining !== undefined) left = remaining > 0 ? `~${formatDuration(remaining)} left` : "overdue";
-  const notes = [`Reported ${formatDuration(Math.max(0, now - p.at))} ago`];
-  if (measured !== undefined) notes.push("time left measured from its pace");
-  if (p.estimateMs !== undefined) notes.push(`the agent estimated ${formatDuration(p.estimateMs)} left`);
-  const label = kind === "step" ? "PROGRESS" : "OVERALL";
-  const prefix = kind === "overall" ? "Task " : "";
-  return {
-    tag: `${prefix}${left ? `${pct} · ${left}` : pct}`,
-    text: p.text,
-    tooltip: `${label} ${pct}${p.text ? ` - ${p.text}` : ""}\n${notes.join("; ")}`,
-  };
+/** An agent's estimated time left, for display: "~12m left", with how it was estimated. */
+export function estimateInfo(a: Agent): { tag: string; tooltip: string } | undefined {
+  const e = a.estimate;
+  if (!e || a.state !== "working") return undefined;
+  const lines = [`Task running for ${formatDuration(e.elapsedMs)}`];
+  if (e.milestone) lines.push(`Last step: ${e.milestone.name}, ${formatDuration(Date.now() - e.milestone.at)} ago`);
+  lines.push(
+    e.basis
+      ? `Estimated from ${e.basis} similar past tasks in this project and the time already spent`
+      : "No similar past task: estimated from the time already spent",
+  );
+  return { tag: `~${formatDuration(e.remainingMs)} left`, tooltip: lines.join("\n") };
 }

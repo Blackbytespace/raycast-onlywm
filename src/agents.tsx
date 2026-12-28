@@ -32,14 +32,9 @@ import {
   workspaceText,
 } from "./lib/agents";
 import { CLAUDE_SETTINGS, hooksInstalled, installHooks, uninstallHooks } from "./lib/agent-hooks";
-import { STATE_ICONS, agentLabel, contextInfo, progressInfo } from "./lib/agent-ui";
+import { STATE_ICONS, agentLabel, contextInfo, estimateInfo } from "./lib/agent-ui";
 
 const REFRESH_MS = 5000;
-
-function clip(text: string | undefined, max: number): string {
-  if (!text) return "";
-  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
-}
 
 export default function Command() {
   const { data, isLoading, revalidate } = useCachedPromise(
@@ -195,9 +190,7 @@ export default function Command() {
                 key={a.id}
                 id={a.id}
                 title={agentLabel(a)}
-                subtitle={
-                  progressInfo(a)?.text ? clip(progressInfo(a)!.text, 70) : a.project !== a.name ? a.project : undefined
-                }
+                subtitle={a.project !== a.name ? a.project : undefined}
                 icon={STATE_ICONS[a.state]}
                 keywords={[
                   a.project,
@@ -207,7 +200,7 @@ export default function Command() {
                   contextInfo(a) ? `${contextInfo(a)!.level}-context` : "",
                 ]}
                 accessories={[
-                  ...progressAccessory(a),
+                  ...estimateAccessory(a),
                   ...contextAccessory(a),
                   ...(a.message ? [{ icon: Icon.SpeechBubble, tooltip: a.message }] : []),
                   {
@@ -315,13 +308,9 @@ export default function Command() {
   );
 }
 
-function progressAccessory(a: Agent): List.Item.Accessory[] {
-  const step = progressInfo(a, "step");
-  const overall = progressInfo(a, "overall");
-  return [
-    ...(step ? [{ tag: { value: step.tag, color: Color.Blue }, tooltip: step.tooltip }] : []),
-    ...(overall ? [{ tag: { value: overall.tag, color: Color.Purple }, tooltip: overall.tooltip }] : []),
-  ];
+function estimateAccessory(a: Agent): List.Item.Accessory[] {
+  const e = estimateInfo(a);
+  return e ? [{ tag: { value: e.tag, color: Color.Blue }, tooltip: e.tooltip }] : [];
 }
 
 function contextAccessory(a: Agent): List.Item.Accessory[] {

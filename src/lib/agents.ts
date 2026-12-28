@@ -4,6 +4,7 @@ import { open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { TaskEstimate, estimateTasks } from "./estimate";
 import { RuntimeWindow, WorkspaceRef, focusWorkspace, focusedWindow, listWindows, windowAction } from "./cli";
 
 const exec = promisify(execFile);
@@ -29,12 +30,8 @@ export interface Agent {
   entrypoint?: string;
   /** Claude only: tokens in the current context (from the last turn's usage). */
   contextTokens?: number;
-  /** When the current turn started (the last prompt). */
-  turnStart?: number;
-  /** The agent's last "PROGRESS n% - …" report (the step under way) in its current turn. */
-  progress?: AgentProgress;
-  /** Its last "OVERALL n% - …" report (the session's whole task) in its current turn. */
-  overall?: AgentProgress;
+  /** Estimated time left of its running task (Claude agents that are working). */
+  estimate?: TaskEstimate;
   /** For Claude in VS Code: whether its tab is open in a VS Code window (undefined when unknown). */
   tabOpen?: boolean;
   hostApp?: { pid: number; bundleId?: string; name?: string };
@@ -109,20 +106,6 @@ export interface AgentEvent {
   message?: string;
   /** Set by the hook when the user was looking at the session as the event happened. */
   focused?: boolean;
-}
-
-export interface AgentProgress {
-  percent: number;
-  /** The rest of the line after the percentage. */
-  text: string;
-  /** When the report was written. */
-  at: number;
-  /** The time left the report estimated, if it gave one. */
-  estimateMs?: number;
-  /** The first report of the current step from the same transcript, to measure the pace. */
-  first?: { percent: number; at: number };
-  /** When the current step started, if an earlier step's report marks it. */
-  stepStart?: number;
 }
 
 interface Proc {
@@ -436,7 +419,6 @@ export async function listAgents(): Promise<Agent[]> {
       message,
       pid: s.pid,
       entrypoint: s.entrypoint,
-      turnStart: s.promptedAt,
     });
   }
   await markOpenTabs(agents).catch(() => undefined);
@@ -448,12 +430,6 @@ export async function listAgents(): Promise<Agent[]> {
         readContextTokens(path).catch(() => undefined),
         runningSubagents(path).catch(() => [] as string[]),
       ]);
-      if (a.state === "working" || a.state === "needs-input" || subagents.length) {
-        [a.progress, a.overall] = await Promise.all([
-          readProgress(path, a.turnStart, "PROGRESS").catch(() => undefined),
-          readProgress(path, a.turnStart, "OVERALL").catch(() => undefined),
-        ]);
-      }
       a.contextTokens = tokens;
       // The session's own turn ended but a sub-agent it launched is still at work.
       if (subagents.length && a.state !== "working" && a.state !== "needs-input") {
@@ -462,6 +438,17 @@ export async function listAgents(): Promise<Agent[]> {
       }
     }),
   );
+
+  // Time left of the running tasks, estimated from each project's past tasks.
+  const working = agents.filter((a) => a.kind === "claude" && a.state === "working");
+  const paths = await Promise.all(working.map((a) => claudeTranscript(a)));
+  const estimates = await estimateTasks(paths.filter((p): p is string => !!p)).catch(
+    () => new Map<string, TaskEstimate>(),
+  );
+  working.forEach((a, i) => {
+    const p = paths[i];
+    if (p) a.estimate = estimates.get(p);
+  });
 
   const claudePids = new Set(sessions.map((s) => s.pid));
   for (const p of procs.values()) {
@@ -685,131 +672,6 @@ export async function readContextTokens(path: string): Promise<number | undefine
     }
   }
   return undefined;
-}
-
-// ---------- progress reports ----------
-
-/** Report keywords: PROGRESS for the step under way, OVERALL for the session's whole task. */
-export type ProgressKind = "PROGRESS" | "OVERALL";
-
-/** "PROGRESS 60%", "**PROGRESS 60%** - …", "PROGRESS 60% — …", with the rest of the line. */
-function progressRe(kind: ProgressKind): RegExp {
-  return new RegExp(`${kind}\\s+(\\d{1,3}(?:[.,]\\d+)?)\\s*%[*_]*\\s*(?:[-–—:|]\\s*)?([^\\n]*)`, "gi");
-}
-
-/** Splits "Browser tests - __about 4 min left__" into the description and the time-left part. */
-function splitTimeLeft(rest: string): { text: string; timeLeft?: string } {
-  const clean = rest.replace(/\*\*|__/g, "").trim();
-  const parts = clean.split(/\s+[-–—]\s+/);
-  const last = parts[parts.length - 1];
-  if (parts.length > 1 && /\b(left|remaining|unknown|eta)\b/i.test(last)) {
-    return { text: parts.slice(0, -1).join(" - "), timeLeft: last };
-  }
-  return { text: clean };
-}
-const DURATION_RE = /(\d+(?:[.,]\d+)?)\s*(h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)\b/gi;
-
-/** The first duration in a text ("~5 min left", "ETA 1h 30m"), in milliseconds. */
-export function parseDuration(text: string): number | undefined {
-  let total: number | undefined;
-  let end = -1;
-  for (const m of text.matchAll(DURATION_RE)) {
-    // Only add parts that follow each other, as in "1h 30m".
-    if (total !== undefined && m.index! - end > 2) break;
-    const n = Number(m[1].replace(",", "."));
-    const unit = m[2][0].toLowerCase();
-    total = (total ?? 0) + n * (unit === "h" ? 3_600_000 : unit === "m" ? 60_000 : 1000);
-    end = m.index! + m[0].length;
-  }
-  return total;
-}
-
-/** The progress reports of one kind in a text, last one last. */
-export function parseProgress(
-  text: string,
-  kind: ProgressKind = "PROGRESS",
-): { percent: number; text: string; estimateMs?: number }[] {
-  return [...text.matchAll(progressRe(kind))].map((m) => {
-    const { text: desc, timeLeft } = splitTimeLeft(m[2]);
-    return {
-      percent: Math.min(100, Number(m[1].replace(",", "."))),
-      text: desc,
-      estimateMs: parseDuration(timeLeft ?? desc),
-    };
-  });
-}
-
-/**
- * The last "PROGRESS n% - …" report an agent wrote, in its main transcript or a sub-agent's,
- * not older than `since` (the start of its current turn).
- */
-export async function readProgress(
-  transcript: string,
-  since?: number,
-  kind: ProgressKind = "PROGRESS",
-): Promise<AgentProgress | undefined> {
-  const subDir = join(transcript.replace(/\.jsonl$/, ""), "subagents");
-  const subs = (await readdir(subDir).catch(() => [] as string[]))
-    .filter((f) => f.endsWith(".jsonl"))
-    .map((f) => join(subDir, f));
-  const recent = await Promise.all(
-    subs.map(async (f) => ({ f, mtime: (await stat(f).catch(() => undefined))?.mtimeMs ?? 0 })),
-  );
-  const files = [transcript, ...recent.filter((r) => !since || r.mtime >= since).map((r) => r.f)];
-
-  let best: AgentProgress | undefined;
-  for (const file of files) {
-    // Reports of this file, newest first.
-    const reports: AgentProgress[] = [];
-    const lines = (await readTail(file, 512 * 1024).catch(() => "")).split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i];
-      if (!line.includes(kind)) continue;
-      let e: { type?: string; timestamp?: string; message?: { content?: unknown } };
-      try {
-        e = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (e.type !== "assistant") continue;
-      const at = e.timestamp ? Date.parse(e.timestamp) : 0;
-      if (since && at < since) break;
-      for (const r of parseProgress(textOf(e.message?.content), kind).reverse()) reports.push({ ...r, at });
-    }
-    if (!reports.length) continue;
-    const last = reports[0];
-    // The current step: going back from the newest report while the percentage keeps going
-    // down. A higher percentage before that belongs to an earlier step.
-    let start = 0;
-    while (start + 1 < reports.length && reports[start + 1].percent <= reports[start].percent) start++;
-    const first = reports[start];
-    const before = reports[start + 1];
-    if (!best || last.at > best.at) {
-      best = {
-        ...last,
-        first: start > 0 ? { percent: first.percent, at: first.at } : undefined,
-        stepStart: before?.at,
-      };
-    }
-  }
-  return best;
-}
-
-/**
- * Time left for an agent's task, measured from its pace rather than guessed: from the first to the
- * last report of the turn, or with one report, from the start of the turn. Counts down from the
- * last report. Undefined when there is nothing to measure yet.
- */
-export function measuredRemainingMs(p: AgentProgress, turnStart?: number, now = Date.now()): number | undefined {
-  let rate: number | undefined; // percent per millisecond
-  if (p.first && p.percent > p.first.percent && p.at > p.first.at) {
-    rate = (p.percent - p.first.percent) / (p.at - p.first.at);
-  } else {
-    const start = p.stepStart ?? turnStart;
-    if (start && p.percent > 0 && p.at - start >= 20_000) rate = p.percent / (p.at - start);
-  }
-  if (!rate) return undefined;
-  return (100 - p.percent) / rate - (now - p.at);
 }
 
 /** The last prompt and the last answer of a Claude session, read from the end of its transcript. */
