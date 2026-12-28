@@ -246,6 +246,37 @@ async function markOpenTabs(agents: Agent[]): Promise<void> {
   );
 }
 
+/** A sub-agent that has written nothing for this long is taken as dead, not running. */
+const SUBAGENT_SILENT_MS = 60 * 60_000;
+
+/**
+ * Descriptions of the sub-agents of a Claude session that are still running: each has a
+ * <session>/subagents/agent-*.meta.json, which gets "finished": true when it is done.
+ */
+async function runningSubagents(transcript: string): Promise<string[]> {
+  const dir = join(transcript.replace(/\.jsonl$/, ""), "subagents");
+  const files = await readdir(dir).catch(() => [] as string[]);
+  const running: string[] = [];
+  await Promise.all(
+    files
+      .filter((f) => f.endsWith(".meta.json"))
+      .map(async (f) => {
+        const metaPath = join(dir, f);
+        const logPath = metaPath.replace(/\.meta\.json$/, ".jsonl");
+        const [meta, metaStat, logStat] = await Promise.all([
+          readJson<{ finished?: boolean; description?: string; agentType?: string }>(metaPath),
+          stat(metaPath).catch(() => undefined),
+          stat(logPath).catch(() => undefined),
+        ]);
+        if (!meta || meta.finished) return;
+        const last = Math.max(metaStat?.mtimeMs ?? 0, logStat?.mtimeMs ?? 0);
+        if (Date.now() - last > SUBAGENT_SILENT_MS) return;
+        running.push(meta.description || meta.agentType || "sub-agent");
+      }),
+  );
+  return running;
+}
+
 /**
  * Whether to list an agent: a Claude session in VS Code whose tab was closed is hidden, unless it is
  * still working or needs you.
@@ -391,7 +422,17 @@ export async function listAgents(): Promise<Agent[]> {
   await Promise.all(
     agents.map(async (a) => {
       const path = await claudeTranscript(a);
-      if (path) a.contextTokens = await readContextTokens(path).catch(() => undefined);
+      if (!path) return;
+      const [tokens, subagents] = await Promise.all([
+        readContextTokens(path).catch(() => undefined),
+        runningSubagents(path).catch(() => [] as string[]),
+      ]);
+      a.contextTokens = tokens;
+      // The session's own turn ended but a sub-agent it launched is still at work.
+      if (subagents.length && a.state !== "working" && a.state !== "needs-input") {
+        a.state = "working";
+        a.message = `Sub-agent${subagents.length > 1 ? "s" : ""} running: ${subagents.join(", ")}`;
+      }
     }),
   );
 
