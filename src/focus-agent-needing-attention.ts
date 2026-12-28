@@ -1,12 +1,12 @@
 import { Toast, closeMainWindow, showHUD, showToast } from "@raycast/api";
 import { errorMessage } from "./lib/cli";
-import { focusAgent, listAgents } from "./lib/agents";
+import { focusAgent, isListed, listAgents } from "./lib/agents";
 import { agentLabel } from "./lib/agent-ui";
 
 /** Focus the agent that has waited longest for you: needs input first, then finished. */
 export default async function Command() {
   try {
-    const agents = await listAgents(); // sorted: needs-input, done (oldest first), …
+    const agents = (await listAgents()).filter(isListed); // sorted: needs-input, done (oldest first), …
     const target = agents.find((a) => a.state === "needs-input") ?? agents.find((a) => a.state === "done");
     if (!target) {
       await showHUD("No agent needs you");

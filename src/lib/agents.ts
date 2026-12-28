@@ -29,6 +29,8 @@ export interface Agent {
   entrypoint?: string;
   /** Claude only: tokens in the current context (from the last turn's usage). */
   contextTokens?: number;
+  /** For Claude in VS Code: whether its tab is open in a VS Code window (undefined when unknown). */
+  tabOpen?: boolean;
   hostApp?: { pid: number; bundleId?: string; name?: string };
   window?: RuntimeWindow;
   workspace?: WorkspaceRef;
@@ -157,6 +159,99 @@ async function readJson<T>(path: string): Promise<T | undefined> {
   } catch {
     return undefined;
   }
+}
+
+// ---------- open VS Code tabs ----------
+
+const VSCODE_STORAGE = join(homedir(), "Library", "Application Support", "Code", "User", "workspaceStorage");
+
+/** VS Code's per-folder storage: folder path → its state database (the most recently written one). */
+async function vscodeStateDbs(): Promise<Map<string, string>> {
+  const dirs = await readdir(VSCODE_STORAGE).catch(() => [] as string[]);
+  const found = new Map<string, { db: string; mtime: number }>();
+  await Promise.all(
+    dirs.map(async (d) => {
+      const ws = await readJson<{ folder?: string }>(join(VSCODE_STORAGE, d, "workspace.json"));
+      if (!ws?.folder?.startsWith("file://")) return;
+      const folder = decodeURIComponent(ws.folder.slice("file://".length)).replace(/\/+$/, "");
+      const db = join(VSCODE_STORAGE, d, "state.vscdb");
+      const st = await stat(db).catch(() => undefined);
+      if (!st) return;
+      const prev = found.get(folder);
+      if (!prev || st.mtimeMs > prev.mtime) found.set(folder, { db, mtime: st.mtimeMs });
+    }),
+  );
+  return new Map([...found].map(([folder, v]) => [folder, v.db]));
+}
+
+/** Session ids of the Claude tabs open in a VS Code window, from its saved state (undefined if unreadable). */
+async function openClaudeTabs(db: string): Promise<Set<string> | undefined> {
+  try {
+    const { stdout } = await exec("/usr/bin/sqlite3", [
+      "-readonly",
+      "-json",
+      db,
+      "select key, value from ItemTable where key in ('Anthropic.claude-code', 'memento/workbench.parts.editor')",
+    ]);
+    const ids = new Set<string>();
+    for (const row of JSON.parse(stdout || "[]") as { key: string; value: string }[]) {
+      const value = JSON.parse(row.value);
+      if (row.key === "Anthropic.claude-code") {
+        // The extension's own list of its tabs.
+        for (const t of value?.panelTabSessions ?? []) if (t?.sessionId) ids.add(t.sessionId);
+      } else {
+        // VS Code's saved editors: Claude tabs are webviews whose state holds the session id.
+        const walk = (o: unknown): void => {
+          if (Array.isArray(o)) return o.forEach(walk);
+          if (!o || typeof o !== "object") return;
+          const rec = o as Record<string, unknown>;
+          if (rec.id === "workbench.editors.webviewInput" && typeof rec.value === "string") {
+            try {
+              const input = JSON.parse(rec.value);
+              if (String(input.viewType).includes("claude") && input.state?.sessionID) ids.add(input.state.sessionID);
+            } catch {
+              // not ours
+            }
+          }
+          Object.values(rec).forEach(walk);
+        };
+        walk(value);
+      }
+    }
+    return ids;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Mark each Claude-in-VS Code agent with whether its tab is open, by the VS Code window of its folder. */
+async function markOpenTabs(agents: Agent[]): Promise<void> {
+  const vscode = agents.filter((a) => a.kind === "claude" && a.entrypoint === "claude-vscode");
+  if (!vscode.length) return;
+  const dbs = await vscodeStateDbs();
+  const tabs = new Map<string, Promise<Set<string> | undefined>>();
+  await Promise.all(
+    vscode.map(async (a) => {
+      // The window's folder is the session's folder or the closest one above it.
+      let folder: string | undefined;
+      for (const f of dbs.keys()) {
+        if ((a.cwd === f || a.cwd.startsWith(`${f}/`)) && (!folder || f.length > folder.length)) folder = f;
+      }
+      if (!folder) return;
+      const db = dbs.get(folder)!;
+      if (!tabs.has(db)) tabs.set(db, openClaudeTabs(db));
+      const open = await tabs.get(db);
+      if (open) a.tabOpen = open.has(a.id);
+    }),
+  );
+}
+
+/**
+ * Whether to list an agent: a Claude session in VS Code whose tab was closed is hidden, unless it is
+ * still working or needs you.
+ */
+export function isListed(a: Agent): boolean {
+  return a.tabOpen !== false || a.state === "working" || a.state === "needs-input";
 }
 
 async function claudeSessions(): Promise<ClaudeSessionFile[]> {
@@ -292,6 +387,7 @@ export async function listAgents(): Promise<Agent[]> {
       entrypoint: s.entrypoint,
     });
   }
+  await markOpenTabs(agents).catch(() => undefined);
   await Promise.all(
     agents.map(async (a) => {
       const path = await claudeTranscript(a);

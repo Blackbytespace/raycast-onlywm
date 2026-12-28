@@ -24,6 +24,7 @@ import {
   claudeTranscript,
   closeAgent,
   focusAgent,
+  isListed,
   lastExchange,
   listAgents,
   markSeen,
@@ -87,8 +88,10 @@ function AgentDetail({ a }: { a: Agent }) {
 export default function Command() {
   const { data, isLoading, revalidate } = useCachedPromise(
     async () => {
-      const [agents, hooks, paths] = await Promise.all([listAgents(), hooksInstalled(), appPaths()]);
-      return { agents, hooks, paths };
+      const [all, hooks, paths] = await Promise.all([listAgents(), hooksInstalled(), appPaths()]);
+      // Claude sessions whose VS Code tab was closed are hidden (their process still runs).
+      const tabClosed = all.filter((a) => !isListed(a) && canClose(a));
+      return { agents: all.filter(isListed), tabClosed, hooks, paths };
     },
     [],
     { keepPreviousData: true, failureToastOptions: { title: "Could not list agents" } },
@@ -146,19 +149,19 @@ export default function Command() {
     revalidate();
   }
 
-  async function closeStale() {
-    if (!stale.length) return;
-    const names = stale.map((a) => `• ${agentLabel(a)} (${a.project}, ${since(a.stateSince)})`);
+  async function closeMany(list: Agent[], kind: string, afterwards: string) {
+    if (!list.length) return;
+    const names = list.map((a) => `• ${agentLabel(a)} (${a.project}, ${since(a.stateSince)})`);
     const ok = await confirmAlert({
-      title: `Close ${stale.length} stale session${stale.length > 1 ? "s" : ""}?`,
-      message: `${names.slice(0, 15).join("\n")}${names.length > 15 ? `\n…and ${names.length - 15} more` : ""}\n\nConversations are saved and can be reopened from Claude's history. Close their tabs in VS Code afterwards.`,
+      title: `Close ${list.length} ${kind} session${list.length > 1 ? "s" : ""}?`,
+      message: `${names.slice(0, 15).join("\n")}${names.length > 15 ? `\n…and ${names.length - 15} more` : ""}\n\nConversations are saved and can be reopened from Claude's history.${afterwards ? ` ${afterwards}` : ""}`,
       primaryAction: { title: "Close All", style: Alert.ActionStyle.Destructive },
     });
     if (!ok) return;
-    const toast = await showToast({ style: Toast.Style.Animated, title: `Closing ${stale.length} sessions…` });
+    const toast = await showToast({ style: Toast.Style.Animated, title: `Closing ${list.length} sessions…` });
     let closed = 0;
     const failed: string[] = [];
-    for (const a of stale) {
+    for (const a of list) {
       try {
         if (await closeAgent(a)) closed++;
         else failed.push(agentLabel(a));
@@ -168,9 +171,13 @@ export default function Command() {
     }
     toast.style = failed.length ? Toast.Style.Failure : Toast.Style.Success;
     toast.title = `Closed ${closed} session${closed === 1 ? "" : "s"}`;
-    toast.message = failed.length ? `Could not close: ${failed.join(", ")}` : "Close their tabs in VS Code";
+    toast.message = failed.length ? `Could not close: ${failed.join(", ")}` : afterwards;
     revalidate();
   }
+
+  const closeStale = () => closeMany(stale, "stale", "Close their tabs in VS Code afterwards.");
+  const tabClosed = data?.tabClosed ?? [];
+  const closeTabClosed = () => closeMany(tabClosed, "background", "");
 
   async function toggleHooks() {
     try {
@@ -298,7 +305,7 @@ export default function Command() {
                         />
                       )}
                     </ActionPanel.Section>
-                    {(canClose(a) || stale.length > 0) && (
+                    {(canClose(a) || stale.length > 0 || tabClosed.length > 0) && (
                       <ActionPanel.Section>
                         {canClose(a) && (
                           <Action
@@ -316,6 +323,14 @@ export default function Command() {
                             style={Action.Style.Destructive}
                             shortcut={{ modifiers: ["ctrl", "shift"], key: "x" }}
                             onAction={closeStale}
+                          />
+                        )}
+                        {tabClosed.length > 0 && (
+                          <Action
+                            title={`Close ${tabClosed.length} Session${tabClosed.length > 1 ? "s" : ""} Without a Tab`}
+                            icon={Icon.Trash}
+                            style={Action.Style.Destructive}
+                            onAction={closeTabClosed}
                           />
                         )}
                       </ActionPanel.Section>
