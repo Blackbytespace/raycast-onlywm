@@ -73,7 +73,8 @@ function AgentItem({ a, onDone }: { a: Agent; onDone: () => void }) {
     a.project !== a.name ? a.project : "",
     ws,
     since(a.stateSince),
-    progressInfo(a)?.tag ?? "",
+    progressInfo(a, "step")?.tag ?? "",
+    progressInfo(a, "overall")?.tag ?? "",
     ctx ? `${ctx.text}${ctx.level === "big" ? " ⚠︎" : ""}` : "",
   ]
     .filter(Boolean)

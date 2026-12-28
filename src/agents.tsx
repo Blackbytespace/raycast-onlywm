@@ -316,8 +316,12 @@ export default function Command() {
 }
 
 function progressAccessory(a: Agent): List.Item.Accessory[] {
-  const p = progressInfo(a);
-  return p ? [{ tag: { value: p.tag, color: Color.Blue }, tooltip: p.tooltip }] : [];
+  const step = progressInfo(a, "step");
+  const overall = progressInfo(a, "overall");
+  return [
+    ...(step ? [{ tag: { value: step.tag, color: Color.Blue }, tooltip: step.tooltip }] : []),
+    ...(overall ? [{ tag: { value: overall.tag, color: Color.Purple }, tooltip: overall.tooltip }] : []),
+  ];
 }
 
 function contextAccessory(a: Agent): List.Item.Accessory[] {

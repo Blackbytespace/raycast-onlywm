@@ -71,11 +71,15 @@ export function formatDuration(ms: number): string {
 }
 
 /**
- * An agent's last progress report, for display: "45% · ~3m left". The time left is measured from
- * the agent's pace; the agent's own estimate is the fallback until there is a pace to measure.
+ * An agent's last progress report, for display: "45% · ~3m left". `step` is the PROGRESS report
+ * (the step under way), `overall` the OVERALL one (the session's whole task). The time left is
+ * measured from the agent's pace; its own estimate is the fallback until there is a pace to measure.
  */
-export function progressInfo(a: Agent): { tag: string; text: string; tooltip: string } | undefined {
-  const p = a.progress;
+export function progressInfo(
+  a: Agent,
+  kind: "step" | "overall" = "step",
+): { tag: string; text: string; tooltip: string } | undefined {
+  const p = kind === "step" ? a.progress : a.overall;
   if (!p || (a.state !== "working" && a.state !== "needs-input")) return undefined;
   const now = Date.now();
   const pct = `${Math.round(p.percent)}%`;
@@ -86,11 +90,13 @@ export function progressInfo(a: Agent): { tag: string; text: string; tooltip: st
   if (p.percent >= 100) left = "finishing";
   else if (remaining !== undefined) left = remaining > 0 ? `~${formatDuration(remaining)} left` : "overdue";
   const notes = [`Reported ${formatDuration(Math.max(0, now - p.at))} ago`];
-  if (measured !== undefined) notes.push(`time left measured from its pace`);
+  if (measured !== undefined) notes.push("time left measured from its pace");
   if (p.estimateMs !== undefined) notes.push(`the agent estimated ${formatDuration(p.estimateMs)} left`);
+  const label = kind === "step" ? "PROGRESS" : "OVERALL";
+  const prefix = kind === "overall" ? "Task " : "";
   return {
-    tag: left ? `${pct} · ${left}` : pct,
+    tag: `${prefix}${left ? `${pct} · ${left}` : pct}`,
     text: p.text,
-    tooltip: `PROGRESS ${pct}${p.text ? ` - ${p.text}` : ""}\n${notes.join("; ")}`,
+    tooltip: `${label} ${pct}${p.text ? ` - ${p.text}` : ""}\n${notes.join("; ")}`,
   };
 }
