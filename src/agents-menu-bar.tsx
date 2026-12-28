@@ -26,7 +26,7 @@ import {
   workspaceText,
 } from "./lib/agents";
 import { hooksInstalled, installHooks } from "./lib/agent-hooks";
-import { STATE_ICONS, agentLabel, contextInfo, notify } from "./lib/agent-ui";
+import { STATE_ICONS, agentLabel, contextInfo, notify, progressInfo } from "./lib/agent-ui";
 
 const PREV_KEY = "agent-previous-states";
 
@@ -73,6 +73,7 @@ function AgentItem({ a, onDone }: { a: Agent; onDone: () => void }) {
     a.project !== a.name ? a.project : "",
     ws,
     since(a.stateSince),
+    progressInfo(a)?.tag ?? "",
     ctx ? `${ctx.text}${ctx.level === "big" ? " ⚠︎" : ""}` : "",
   ]
     .filter(Boolean)

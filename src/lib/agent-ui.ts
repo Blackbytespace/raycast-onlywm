@@ -1,6 +1,6 @@
 import { Color, Icon, Image } from "@raycast/api";
 import { execFile } from "node:child_process";
-import { Agent, AgentState, ContextLevel, contextLevel } from "./agents";
+import { Agent, AgentState, ContextLevel, contextLevel, measuredRemainingMs } from "./agents";
 
 export const STATE_ICONS: Record<AgentState, Image.ImageLike> = {
   "needs-input": { source: Icon.ExclamationMark, tintColor: Color.Orange },
@@ -58,5 +58,39 @@ export function contextInfo(
     color: CONTEXT_COLORS[level],
     level,
     tooltip: `Context: ${a.contextTokens.toLocaleString("en-US")} tokens.${advice}`,
+  };
+}
+
+/** "45s", "12m", "1h 05m". */
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/**
+ * An agent's last progress report, for display: "45% · ~3m left". The time left is measured from
+ * the agent's pace; the agent's own estimate is the fallback until there is a pace to measure.
+ */
+export function progressInfo(a: Agent): { tag: string; text: string; tooltip: string } | undefined {
+  const p = a.progress;
+  if (!p || (a.state !== "working" && a.state !== "needs-input")) return undefined;
+  const now = Date.now();
+  const pct = `${Math.round(p.percent)}%`;
+  const measured = measuredRemainingMs(p, a.turnStart, now);
+  const guessed = p.estimateMs !== undefined ? p.estimateMs - (now - p.at) : undefined;
+  const remaining = p.percent >= 100 ? 0 : (measured ?? guessed);
+  let left = "";
+  if (p.percent >= 100) left = "finishing";
+  else if (remaining !== undefined) left = remaining > 0 ? `~${formatDuration(remaining)} left` : "overdue";
+  const notes = [`Reported ${formatDuration(Math.max(0, now - p.at))} ago`];
+  if (measured !== undefined) notes.push(`time left measured from its pace`);
+  if (p.estimateMs !== undefined) notes.push(`the agent estimated ${formatDuration(p.estimateMs)} left`);
+  return {
+    tag: left ? `${pct} · ${left}` : pct,
+    text: p.text,
+    tooltip: `PROGRESS ${pct}${p.text ? ` - ${p.text}` : ""}\n${notes.join("; ")}`,
   };
 }

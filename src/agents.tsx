@@ -2,6 +2,7 @@ import {
   Action,
   ActionPanel,
   Alert,
+  Color,
   Icon,
   Keyboard,
   List,
@@ -12,7 +13,7 @@ import {
   popToRoot,
   showToast,
 } from "@raycast/api";
-import { useCachedPromise, usePromise } from "@raycast/utils";
+import { useCachedPromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, focusWorkspace, windowAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
@@ -25,64 +26,19 @@ import {
   closeAgent,
   focusAgent,
   isListed,
-  lastExchange,
   listAgents,
   markSeen,
   since,
   workspaceText,
 } from "./lib/agents";
 import { CLAUDE_SETTINGS, hooksInstalled, installHooks, uninstallHooks } from "./lib/agent-hooks";
-import { STATE_COLORS, STATE_ICONS, agentLabel, contextInfo } from "./lib/agent-ui";
+import { STATE_ICONS, agentLabel, contextInfo, progressInfo } from "./lib/agent-ui";
 
 const REFRESH_MS = 5000;
 
 function clip(text: string | undefined, max: number): string {
   if (!text) return "";
   return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
-}
-
-function quote(text: string): string {
-  return text
-    .split("\n")
-    .map((l) => `> ${l}`)
-    .join("\n");
-}
-
-function AgentDetail({ a }: { a: Agent }) {
-  const { data, isLoading } = usePromise(lastExchange, [a], { failureToastOptions: undefined });
-  const ctx = contextInfo(a);
-  const parts: string[] = [];
-  if (a.message) parts.push(`**Waiting for you:** ${a.message}`);
-  if (data?.prompt) parts.push(`### Last prompt\n\n${quote(clip(data.prompt, 1200))}`);
-  if (data?.reply) parts.push(`### Last answer\n\n${clip(data.reply, 4000)}`);
-  if (!parts.length && !isLoading)
-    parts.push(a.kind === "claude" ? "_No messages yet._" : "_No transcript for this agent._");
-  return (
-    <List.Item.Detail
-      isLoading={isLoading}
-      markdown={parts.join("\n\n")}
-      metadata={
-        <List.Item.Detail.Metadata>
-          <List.Item.Detail.Metadata.TagList title="State">
-            <List.Item.Detail.Metadata.TagList.Item text={STATE_TITLES[a.state]} color={STATE_COLORS[a.state]} />
-          </List.Item.Detail.Metadata.TagList>
-          {a.stateSince ? <List.Item.Detail.Metadata.Label title="Since" text={`${since(a.stateSince)} ago`} /> : null}
-          {ctx && (
-            <List.Item.Detail.Metadata.TagList title="Context">
-              <List.Item.Detail.Metadata.TagList.Item
-                text={`${a.contextTokens!.toLocaleString("en-US")} tokens`}
-                color={ctx.color}
-              />
-            </List.Item.Detail.Metadata.TagList>
-          )}
-          <List.Item.Detail.Metadata.Label title="Agent" text={a.kindLabel} />
-          <List.Item.Detail.Metadata.Label title="Folder" text={a.cwd || "—"} />
-          <List.Item.Detail.Metadata.Label title="Workspace" text={workspaceText(a) || "—"} />
-          <List.Item.Detail.Metadata.Label title="App" text={a.hostApp?.name ?? "—"} />
-        </List.Item.Detail.Metadata>
-      }
-    />
-  );
 }
 
 export default function Command() {
@@ -96,7 +52,6 @@ export default function Command() {
     [],
     { keepPreviousData: true, failureToastOptions: { title: "Could not list agents" } },
   );
-  const [showDetail, setShowDetail] = useState(true);
 
   useEffect(() => {
     const t = setInterval(revalidate, REFRESH_MS);
@@ -207,7 +162,6 @@ export default function Command() {
   return (
     <List
       isLoading={isLoading}
-      isShowingDetail={showDetail}
       selectedItemId={selectedId}
       onSelectionChange={(id) => {
         if (selectedInitially.current && id) setSelectedId(id);
@@ -220,11 +174,9 @@ export default function Command() {
             title="Install Claude Code Hooks"
             subtitle="Get notified instantly when an agent needs you or finishes"
             icon={Icon.Bell}
-            detail={
-              <List.Item.Detail
-                markdown={`Adds hooks to \`${CLAUDE_SETTINGS}\` (a backup is saved as \`settings.json.bak\`).\n\nThey record when a Claude Code session asks for permission, asks a question, or finishes, and show a macOS notification. Remove them at any time from this list.`}
-              />
-            }
+            accessories={[
+              { icon: Icon.Info, tooltip: `Adds hooks to ${CLAUDE_SETTINGS} (a backup is saved as settings.json.bak)` },
+            ]}
             actions={
               <ActionPanel>
                 <Action title="Install Hooks" icon={Icon.Bell} onAction={toggleHooks} />
@@ -243,7 +195,9 @@ export default function Command() {
                 key={a.id}
                 id={a.id}
                 title={agentLabel(a)}
-                subtitle={showDetail ? undefined : a.project !== a.name ? a.project : undefined}
+                subtitle={
+                  progressInfo(a)?.text ? clip(progressInfo(a)!.text, 70) : a.project !== a.name ? a.project : undefined
+                }
                 icon={STATE_ICONS[a.state]}
                 keywords={[
                   a.project,
@@ -252,21 +206,17 @@ export default function Command() {
                   a.workspace?.rawName ?? "",
                   contextInfo(a) ? `${contextInfo(a)!.level}-context` : "",
                 ]}
-                accessories={
-                  showDetail
-                    ? [...contextAccessory(a), { text: workspaceText(a) }]
-                    : [
-                        ...contextAccessory(a),
-                        ...(a.message ? [{ icon: Icon.SpeechBubble, tooltip: a.message }] : []),
-                        {
-                          icon: appIcon(data?.paths, a.hostApp?.bundleId),
-                          text: workspaceText(a),
-                          tooltip: "Workspace",
-                        },
-                        { text: since(a.stateSince), tooltip: `${STATE_TITLES[a.state]} for ${since(a.stateSince)}` },
-                      ]
-                }
-                detail={showDetail ? <AgentDetail a={a} /> : undefined}
+                accessories={[
+                  ...progressAccessory(a),
+                  ...contextAccessory(a),
+                  ...(a.message ? [{ icon: Icon.SpeechBubble, tooltip: a.message }] : []),
+                  {
+                    icon: appIcon(data?.paths, a.hostApp?.bundleId),
+                    text: workspaceText(a),
+                    tooltip: "Workspace",
+                  },
+                  { text: since(a.stateSince), tooltip: `${STATE_TITLES[a.state]} for ${since(a.stateSince)}` },
+                ]}
                 actions={
                   <ActionPanel>
                     <ActionPanel.Section>
@@ -286,12 +236,6 @@ export default function Command() {
                             });
                           }
                         }}
-                      />
-                      <Action
-                        title={showDetail ? "Hide Details" : "Show Details"}
-                        icon={Icon.Sidebar}
-                        shortcut={{ modifiers: ["cmd"], key: "d" }}
-                        onAction={() => setShowDetail((v) => !v)}
                       />
                       {a.state === "done" && (
                         <Action
@@ -369,6 +313,11 @@ export default function Command() {
       {!isLoading && agents.length === 0 && <List.EmptyView icon={Icon.Terminal} title="No agents running" />}
     </List>
   );
+}
+
+function progressAccessory(a: Agent): List.Item.Accessory[] {
+  const p = progressInfo(a);
+  return p ? [{ tag: { value: p.tag, color: Color.Blue }, tooltip: p.tooltip }] : [];
 }
 
 function contextAccessory(a: Agent): List.Item.Accessory[] {
