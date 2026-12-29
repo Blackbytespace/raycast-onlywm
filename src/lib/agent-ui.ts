@@ -1,6 +1,7 @@
 import { Color, Icon, Image } from "@raycast/api";
 import { execFile } from "node:child_process";
 import { Agent, AgentState, ContextLevel, contextLevel } from "./agents";
+import { NOTIFICATION_ICONS } from "./agent-hooks";
 
 export const STATE_ICONS: Record<AgentState, Image.ImageLike> = {
   "needs-input": { source: Icon.ExclamationMark, tintColor: Color.Orange },
@@ -20,12 +21,12 @@ export const STATE_COLORS: Record<AgentState, Color> = {
   stale: Color.SecondaryText,
 };
 
-/** Show a macOS notification (used when the Claude Code hooks are not installed). */
-export function notify(title: string, text: string, subtitle = ""): void {
+/** Show a macOS notification with its status icon (used when the Claude Code hooks are not installed). */
+export function notify(state: keyof typeof NOTIFICATION_ICONS, title: string, text: string, subtitle = ""): void {
   const q = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
   execFile("/usr/bin/osascript", [
     "-e",
-    `display notification ${q(text)} with title ${q(title)} subtitle ${q(subtitle)} sound name "Tink"`,
+    `display notification ${q(text)} with title ${q(`${NOTIFICATION_ICONS[state]} ${title}`)} subtitle ${q(subtitle)} sound name "Tink"`,
   ]);
 }
 

@@ -14,6 +14,12 @@ const SCRIPT_PATH = join(homedir(), ".config", "onlywm", "agent-hook.py");
 const MARKER = "onlywm/agent-hook.py";
 const COMMAND = `/bin/sh -c '/usr/bin/python3 "$HOME/.config/${MARKER}" 2>/dev/null || true'`;
 
+/**
+ * Status icons that start a notification's title, in the colours of STATE_ICONS. macOS does not let
+ * osascript change the notification's own icon.
+ */
+export const NOTIFICATION_ICONS = { "needs-input": "🟠", done: "✅" } as const;
+
 /** Hook events we register, with their matcher. */
 const EVENTS: Record<string, string | undefined> = {
   Notification: "permission_prompt|elicitation_dialog",
@@ -306,10 +312,12 @@ subtitle = project if name and project else ""
 if event == "Notification":
     text = data.get("message") or "Needs your input"
     sound = "Glass"
+    icon = "${NOTIFICATION_ICONS["needs-input"]}"
 else:
     text = "Finished"
     sound = "Tink"
-script = "display notification %s with title %s subtitle %s sound name %s" % (q(text), q(title), q(subtitle), q(sound))
+    icon = "${NOTIFICATION_ICONS.done}"
+script = "display notification %s with title %s subtitle %s sound name %s" % (q(text), q(icon + " " + title), q(subtitle), q(sound))
 subprocess.Popen(["/usr/bin/osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 `;
 
