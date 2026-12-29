@@ -684,6 +684,33 @@ export async function focusAgent(a: Agent): Promise<void> {
 // ---------- closing ----------
 
 /** Agents that can be closed from here: Claude Code sessions that are not working or waiting. */
+/** How long a Claude session may stay idle before the menu bar closes it; 0 when turned off. */
+export function autoCloseIdleMs(): number {
+  const raw = getPreferenceValues<Preferences>().autoCloseIdleMinutes;
+  const minutes = Number(String(raw ?? "60").replace(",", ".") || "60");
+  return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
+}
+
+/**
+ * Close the Claude sessions idle for longer than the preference allows: idle, stale, and finished
+ * ones whose result has waited that long unread (the conversation is kept and can be resumed).
+ * Never one that is working (sub-agents and background tasks included) or needs you, nor the one
+ * you are looking at. Returns the ids closed.
+ */
+export async function autoCloseIdle(agents: Agent[]): Promise<Set<string>> {
+  const closed = new Set<string>();
+  const limit = autoCloseIdleMs();
+  if (!limit) return closed;
+  const now = Date.now();
+  for (const a of agents) {
+    if (!canClose(a)) continue;
+    if (!a.stateSince || now - a.stateSince < limit) continue;
+    if (await isWatching(a).catch(() => true)) continue;
+    if (await closeAgent(a).catch(() => false)) closed.add(a.id);
+  }
+  return closed;
+}
+
 export function canClose(a: Agent): boolean {
   return a.kind === "claude" && (a.state === "idle" || a.state === "stale" || a.state === "done");
 }

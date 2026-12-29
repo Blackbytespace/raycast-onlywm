@@ -16,6 +16,7 @@ import {
   AgentState,
   STATE_ORDER,
   STATE_TITLES,
+  autoCloseIdle,
   focusAgent,
   isListed,
   isWatching,
@@ -51,8 +52,9 @@ async function pollNotify(agents: Agent[]) {
 async function load() {
   const [all, hooks] = await Promise.all([listAgents(), hooksInstalled()]);
   if (!hooks) await pollNotify(all);
+  const closed = await autoCloseIdle(all);
   // Claude sessions whose VS Code tab was closed are hidden, as in the Agents list.
-  return { agents: all.filter(isListed), hooks };
+  return { agents: all.filter((a) => !closed.has(a.id) && isListed(a)), hooks };
 }
 
 function menuIcon(agents: Agent[]) {

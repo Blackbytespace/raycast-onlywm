@@ -300,6 +300,14 @@
       "default": "6"
     },
     {
+      "name": "autoCloseIdleMinutes",
+      "title": "Close Idle Sessions After (Minutes)",
+      "description": "The Agents Menu Bar closes Claude Code sessions idle for longer than this (the conversation is kept and can be resumed). Finished sessions count from when they finished. Sessions that are working (sub-agents and background tasks included) or need you are never closed. 0 turns it off.",
+      "type": "textfield",
+      "required": false,
+      "default": "60"
+    },
+    {
       "name": "contextMediumAt",
       "title": "Medium Context From (Tokens)",
       "description": "Agents whose context is at least this many tokens are shown in orange.",
