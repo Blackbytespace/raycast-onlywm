@@ -288,21 +288,44 @@ async function runningSubagents(transcript: string): Promise<string[]> {
     .map((m) => m.description || m.agentType || "sub-agent");
 }
 
-/** A background command with no output for this long, launched longer ago than this, is not counted. */
+/** A dev server with no output for this long, launched longer ago than this, is not counted. */
 const TASK_QUIET_MS = 10 * 60_000;
+
+/** Commands that start something meant to stay up (a dev server, a watcher), not work that ends. */
+const SERVER_COMMAND =
+  /\b(?:(?:npm|pnpm|yarn|bun)(?: --?[\w-]+(?:[ =][^\s-]\S*)?)*(?: run)? (?:dev|start|serve|preview|watch)\b|(?:vite|next|nuxt|astro|tauri|remix) dev\b|http-server|http\.server|cargo watch|docker compose up|storybook)/;
+const SERVER_DESCRIPTION = /\b(?:dev server|development server|start(?:s|ing)? the (?:app|server|dev)|serve the)\b/i;
+
+/** The paths among these that some process holds open, or undefined if lsof failed. */
+async function openFiles(paths: string[]): Promise<Set<string> | undefined> {
+  if (!paths.length) return new Set();
+  // lsof exits 1 when some file is not open; its output still lists the open ones.
+  const out = await exec("/usr/sbin/lsof", ["-Fn", "--", ...paths], { timeout: 3000 })
+    .then((r) => r.stdout)
+    .catch((e: { stdout?: string; code?: number }) => (e.code === 1 ? (e.stdout ?? "") : undefined));
+  if (out === undefined) return undefined;
+  return new Set(
+    out
+      .split("\n")
+      .filter((l) => l.startsWith("n"))
+      .map((l) => l.slice(1)),
+  );
+}
 
 /**
  * Background work of a Claude session still running, as read from its transcript: shell commands
  * run in the background and monitors. A command ends with a task notification that has a status
  * (completed, failed, killed, stopped) or when the agent stops it; a monitor also ends when it
  * expires. A command that never ends (a dev server) counts only while it writes output or was just
- * launched, so a server left running does not keep the session busy.
+ * launched, so a server left running does not keep the session busy. Any other command runs while its
+ * output file is held open (lsof), however quiet it is.
  */
 export async function runningTasks(transcript: string): Promise<string[]> {
   const tail = await readTail(transcript, 4 * 1024 * 1024).catch(() => "");
   if (!tail.includes("backgroundTaskId") && !tail.includes('"timeoutMs"')) return [];
   const labels = new Map<string, string>(); // tool-use id -> description
-  const tasks = new Map<string, { label: string; at: number; output?: string; until?: number }>();
+  const servers = new Set<string>(); // tool-use ids of commands that start a server
+  const tasks = new Map<string, { label: string; at: number; output?: string; until?: number; server?: boolean }>();
   const ended = new Set<string>();
   for (const line of tail.split("\n")) {
     if (line.includes('"run_in_background":true') || line.includes('"name":"Monitor"')) {
@@ -314,6 +337,13 @@ export async function runningTasks(transcript: string): Promise<string[]> {
           if (c.type !== "tool_use" || !c.id) continue;
           const d = c.input?.description ?? c.input?.command;
           if (typeof d === "string") labels.set(c.id, d.split("\n")[0].slice(0, 80));
+          const { command, description } = c.input ?? {};
+          if (
+            (typeof command === "string" && SERVER_COMMAND.test(command)) ||
+            (typeof description === "string" && SERVER_DESCRIPTION.test(description))
+          ) {
+            servers.add(c.id);
+          }
         }
       } catch {
         // A line cut by the tail, or not JSON.
@@ -323,7 +353,12 @@ export async function runningTasks(transcript: string): Promise<string[]> {
     const bg = line.match(/"backgroundTaskId":"([\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?/);
     if (bg) {
       const use = line.match(/"tool_use_id":"([\w-]+)"/)?.[1];
-      tasks.set(bg[1], { label: (use && labels.get(use)) || "background command", at, output: bg[2] });
+      tasks.set(bg[1], {
+        label: (use && labels.get(use)) || "background command",
+        at,
+        output: bg[2],
+        server: !!use && servers.has(use),
+      });
     }
     const mon = line.match(/"taskId":"([\w-]+)","timeoutMs":(\d+),"persistent":(true|false)/);
     if (mon && mon[3] === "false") {
@@ -337,6 +372,9 @@ export async function runningTasks(transcript: string): Promise<string[]> {
   }
   const now = Date.now();
   const running: string[] = [];
+  // A command's output file stays open by its shell until the command exits: the surest sign.
+  const pending = [...tasks].filter(([id, t]) => !ended.has(id) && t.output).map(([, t]) => t.output as string);
+  const open = await openFiles(pending);
   await Promise.all(
     [...tasks].map(async ([id, t]) => {
       if (ended.has(id)) return;
@@ -344,6 +382,14 @@ export async function runningTasks(transcript: string): Promise<string[]> {
         if (now < t.until) running.push(`monitor: ${t.label}`);
         return;
       }
+      const alive = open && t.output ? open.has(t.output) : undefined;
+      if (alive === false) return;
+      if (alive && !t.server) {
+        running.push(t.label);
+        return;
+      }
+      // A server stays up for good, and without lsof nothing says whether it ended: count it
+      // while it writes output or was just launched.
       const written = t.output ? ((await stat(t.output).catch(() => undefined))?.mtimeMs ?? 0) : 0;
       if (now - Math.max(written, t.at) < TASK_QUIET_MS) running.push(t.label);
     }),

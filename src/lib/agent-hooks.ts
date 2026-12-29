@@ -177,10 +177,20 @@ def running_subagents():
     return len([t for t in pending if not (t and ("<tool-use-id>%s</tool-use-id>" % t) in tail)])
 
 
+SERVER_COMMAND = re.compile(
+    r"\\b(?:(?:npm|pnpm|yarn|bun)(?: --?[\\w-]+(?:[ =][^\\s-]\\S*)?)*(?: run)? (?:dev|start|serve|preview|watch)\\b"
+    r"|(?:vite|next|nuxt|astro|tauri|remix) dev\\b|http-server|http\\.server|cargo watch|docker compose up|storybook)"
+)
+SERVER_DESCRIPTION = re.compile(
+    r"\\b(?:dev server|development server|start(?:s|ing)? the (?:app|server|dev)|serve the)\\b", re.I
+)
+
+
 def running_tasks():
     # Background commands and monitors of this session still running (mirrors runningTasks in
     # the extension): launched, no task notification with a status, not stopped, not expired; a
-    # command counts only while it writes output or was launched in the last 10 minutes.
+    # command runs while its output file is held open, a dev server only while it writes output
+    # or was launched in the last 10 minutes.
     transcript = data.get("transcript_path") or ""
     try:
         with open(transcript, "rb") as f:
@@ -194,7 +204,21 @@ def running_tasks():
         return 0
     tasks = {}
     ended = set()
+    servers = set()
     for line in tail.split("\\n"):
+        if '"run_in_background":true' in line:
+            try:
+                entry = json.loads(line)
+                for c in (entry.get("message") or {}).get("content") or []:
+                    if not isinstance(c, dict) or c.get("type") != "tool_use":
+                        continue
+                    inp = c.get("input") or {}
+                    if SERVER_COMMAND.search(str(inp.get("command") or "")) or SERVER_DESCRIPTION.search(
+                        str(inp.get("description") or "")
+                    ):
+                        servers.add(c.get("id"))
+            except Exception:
+                pass
         stamps = re.findall(r'"timestamp":"([^"]+)"', line)
         at = 0
         if stamps:
@@ -204,22 +228,39 @@ def running_tasks():
                 pass
         m = re.search(r'"backgroundTaskId":"([\\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?', line)
         if m:
-            tasks[m.group(1)] = (at, m.group(2), None)
+            use = re.search(r'"tool_use_id":"([\\w-]+)"', line)
+            tasks[m.group(1)] = (at, m.group(2), None, bool(use and use.group(1) in servers))
         m = re.search(r'"taskId":"([\\w-]+)","timeoutMs":(\\d+),"persistent":(true|false)', line)
         if m and m.group(3) == "false":
-            tasks[m.group(1)] = (at, None, at + int(m.group(2)) / 1000)
+            tasks[m.group(1)] = (at, None, at + int(m.group(2)) / 1000, False)
         for n in re.finditer(r"<task-id>([\\w-]+)</task-id>((?:(?!</task-notification>).)*)", line):
             if "<status>" in n.group(2) or "Monitor expired" in n.group(2):
                 ended.add(n.group(1))
         for n in re.finditer(r"stopped task: ([\\w-]+)", line):
             ended.add(n.group(1))
     now = time.time()
+    # A command's output file stays open by its shell until the command exits.
+    pending = [t[1] for tid, t in tasks.items() if tid not in ended and t[1]]
+    opened = None
+    if pending:
+        try:
+            r = subprocess.run(["/usr/sbin/lsof", "-Fn", "--"] + pending, capture_output=True, text=True, timeout=3)
+            if r.returncode in (0, 1):
+                opened = set(l[1:] for l in r.stdout.splitlines() if l.startswith("n"))
+        except Exception:
+            pass
     count = 0
-    for tid, (at, output, until) in tasks.items():
+    for tid, (at, output, until, server) in tasks.items():
         if tid in ended:
             continue
         if until is not None:
             count += now < until
+            continue
+        alive = (output in opened) if (opened is not None and output) else None
+        if alive is False:
+            continue
+        if alive and not server:
+            count += 1
             continue
         written = 0
         if output:
