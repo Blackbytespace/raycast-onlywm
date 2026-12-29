@@ -61,7 +61,7 @@
       "name": "focus-previous-window",
       "title": "Focus Previous Window",
       "subtitle": "OnlyWM",
-      "description": "Switch to the window you used before the current one in this workspace. Run it again to switch back. Bind it to a hotkey for quick toggling.",
+      "description": "Switch to the window you used before the current one in this workspace, ignoring scratchpad windows. Run it again to switch back. Bind it to a hotkey for quick toggling.",
       "mode": "no-view"
     },
     {
