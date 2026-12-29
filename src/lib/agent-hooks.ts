@@ -194,7 +194,7 @@ def running_tasks():
         return 0
     tasks = {}
     ended = set()
-    for line in tail.split("\n"):
+    for line in tail.split("\\n"):
         stamps = re.findall(r'"timestamp":"([^"]+)"', line)
         at = 0
         if stamps:
@@ -202,16 +202,16 @@ def running_tasks():
                 at = datetime.datetime.fromisoformat(stamps[-1].replace("Z", "+00:00")).timestamp()
             except Exception:
                 pass
-        m = re.search(r'"backgroundTaskId":"([\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?', line)
+        m = re.search(r'"backgroundTaskId":"([\\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?', line)
         if m:
             tasks[m.group(1)] = (at, m.group(2), None)
-        m = re.search(r'"taskId":"([\w-]+)","timeoutMs":(\d+),"persistent":(true|false)', line)
+        m = re.search(r'"taskId":"([\\w-]+)","timeoutMs":(\\d+),"persistent":(true|false)', line)
         if m and m.group(3) == "false":
             tasks[m.group(1)] = (at, None, at + int(m.group(2)) / 1000)
-        for n in re.finditer(r"<task-id>([\w-]+)</task-id>((?:(?!</task-notification>).)*)", line):
+        for n in re.finditer(r"<task-id>([\\w-]+)</task-id>((?:(?!</task-notification>).)*)", line):
             if "<status>" in n.group(2) or "Monitor expired" in n.group(2):
                 ended.add(n.group(1))
-        for n in re.finditer(r"stopped task: ([\w-]+)", line):
+        for n in re.finditer(r"stopped task: ([\\w-]+)", line):
             ended.add(n.group(1))
     now = time.time()
     count = 0
