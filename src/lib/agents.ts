@@ -253,31 +253,39 @@ async function markOpenTabs(agents: Agent[]): Promise<void> {
 const SUBAGENT_SILENT_MS = 60 * 60_000;
 
 /**
- * Descriptions of the sub-agents of a Claude session that are still running: each has a
- * <session>/subagents/agent-*.meta.json, which gets "finished": true when it is done.
+ * Descriptions of the sub-agents of a Claude session that are still running. Each has a
+ * <session>/subagents/agent-*.meta.json, which gets "finished": true when it is done. A sub-agent
+ * that was killed or lost never gets it, so it also counts as done once the session's transcript
+ * holds the task notification for it (same tool-use id), or once it has been silent too long.
  */
 async function runningSubagents(transcript: string): Promise<string[]> {
   const dir = join(transcript.replace(/\.jsonl$/, ""), "subagents");
   const files = await readdir(dir).catch(() => [] as string[]);
-  const running: string[] = [];
-  await Promise.all(
-    files
-      .filter((f) => f.endsWith(".meta.json"))
-      .map(async (f) => {
-        const metaPath = join(dir, f);
-        const logPath = metaPath.replace(/\.meta\.json$/, ".jsonl");
-        const [meta, metaStat, logStat] = await Promise.all([
-          readJson<{ finished?: boolean; description?: string; agentType?: string }>(metaPath),
-          stat(metaPath).catch(() => undefined),
-          stat(logPath).catch(() => undefined),
-        ]);
-        if (!meta || meta.finished) return;
-        const last = Math.max(metaStat?.mtimeMs ?? 0, logStat?.mtimeMs ?? 0);
-        if (Date.now() - last > SUBAGENT_SILENT_MS) return;
-        running.push(meta.description || meta.agentType || "sub-agent");
-      }),
-  );
-  return running;
+  const candidates = (
+    await Promise.all(
+      files
+        .filter((f) => f.endsWith(".meta.json"))
+        .map(async (f) => {
+          const metaPath = join(dir, f);
+          const logPath = metaPath.replace(/\.meta\.json$/, ".jsonl");
+          const [meta, metaStat, logStat] = await Promise.all([
+            readJson<{ finished?: boolean; description?: string; agentType?: string; toolUseId?: string }>(metaPath),
+            stat(metaPath).catch(() => undefined),
+            stat(logPath).catch(() => undefined),
+          ]);
+          if (!meta || meta.finished) return undefined;
+          const last = Math.max(metaStat?.mtimeMs ?? 0, logStat?.mtimeMs ?? 0);
+          if (Date.now() - last > SUBAGENT_SILENT_MS) return undefined;
+          return meta;
+        }),
+    )
+  ).filter((m) => !!m);
+  if (!candidates.length) return [];
+  // Task notifications are recent, so the transcript's tail is enough.
+  const tail = await readTail(transcript, 4 * 1024 * 1024).catch(() => "");
+  return candidates
+    .filter((m) => !(m.toolUseId && tail.includes(`<tool-use-id>${m.toolUseId}</tool-use-id>`)))
+    .map((m) => m.description || m.agentType || "sub-agent");
 }
 
 /**

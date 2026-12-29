@@ -132,6 +132,57 @@ def watching():
     return tab == name
 
 
+def running_subagents():
+    # Sub-agents of this session still at work: meta without "finished", not silent for an hour,
+    # and no task notification for them in the transcript yet.
+    transcript = data.get("transcript_path") or ""
+    folder = os.path.join(transcript[:-6] if transcript.endswith(".jsonl") else transcript, "subagents")
+    try:
+        names = os.listdir(folder)
+    except Exception:
+        return 0
+    now = time.time()
+    pending = []
+    for fn in names:
+        if not fn.endswith(".meta.json"):
+            continue
+        meta_path = os.path.join(folder, fn)
+        log_path = meta_path[: -len(".meta.json")] + ".jsonl"
+        try:
+            with open(meta_path) as f:
+                meta = json.load(f)
+        except Exception:
+            continue
+        if meta.get("finished"):
+            continue
+        last = 0
+        for p in (meta_path, log_path):
+            try:
+                last = max(last, os.path.getmtime(p))
+            except Exception:
+                pass
+        if now - last > 3600:
+            continue
+        pending.append(meta.get("toolUseId") or "")
+    if not pending:
+        return 0
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 4 * 1024 * 1024))
+            tail = f.read().decode("utf-8", "ignore")
+    except Exception:
+        tail = ""
+    return len([t for t in pending if not (t and ("<tool-use-id>%s</tool-use-id>" % t) in tail)])
+
+
+# The turn ended but sub-agents it launched are still running: the session is not finished yet.
+# Claude Code starts a new turn when they report back, and that turn's Stop notifies.
+subagents = running_subagents() if event == "Stop" else 0
+if subagents:
+    notify = False
+
 focused = notify and watching()
 
 base = os.path.expanduser("~/.config/onlywm/agents")
@@ -139,6 +190,8 @@ os.makedirs(base, exist_ok=True)
 record = {"event": event, "at": int(time.time() * 1000), "message": data.get("message")}
 if focused:
     record["focused"] = True
+if subagents:
+    record["subagents"] = subagents
 tmp = os.path.join(base, sid + ".tmp")
 with open(tmp, "w") as f:
     json.dump(record, f)
