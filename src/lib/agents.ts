@@ -288,6 +288,75 @@ async function runningSubagents(transcript: string): Promise<string[]> {
     .map((m) => m.description || m.agentType || "sub-agent");
 }
 
+/** A background command with no output for this long, launched longer ago than this, is not counted. */
+const TASK_QUIET_MS = 10 * 60_000;
+
+/**
+ * Background work of a Claude session still running, as read from its transcript: shell commands
+ * run in the background and monitors. A command ends with a task notification that has a status
+ * (completed, failed, killed, stopped) or when the agent stops it; a monitor also ends when it
+ * expires. A command that never ends (a dev server) counts only while it writes output or was just
+ * launched, so a server left running does not keep the session busy.
+ */
+export async function runningTasks(transcript: string): Promise<string[]> {
+  const tail = await readTail(transcript, 4 * 1024 * 1024).catch(() => "");
+  if (!tail.includes("backgroundTaskId") && !tail.includes('"timeoutMs"')) return [];
+  const labels = new Map<string, string>(); // tool-use id -> description
+  const tasks = new Map<string, { label: string; at: number; output?: string; until?: number }>();
+  const ended = new Set<string>();
+  for (const line of tail.split("\n")) {
+    if (line.includes('"run_in_background":true') || line.includes('"name":"Monitor"')) {
+      try {
+        const entry = JSON.parse(line) as {
+          message?: { content?: { type?: string; id?: string; name?: string; input?: Record<string, unknown> }[] };
+        };
+        for (const c of entry.message?.content ?? []) {
+          if (c.type !== "tool_use" || !c.id) continue;
+          const d = c.input?.description ?? c.input?.command;
+          if (typeof d === "string") labels.set(c.id, d.split("\n")[0].slice(0, 80));
+        }
+      } catch {
+        // A line cut by the tail, or not JSON.
+      }
+    }
+    const at = lineTime(line);
+    const bg = line.match(/"backgroundTaskId":"([\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?/);
+    if (bg) {
+      const use = line.match(/"tool_use_id":"([\w-]+)"/)?.[1];
+      tasks.set(bg[1], { label: (use && labels.get(use)) || "background command", at, output: bg[2] });
+    }
+    const mon = line.match(/"taskId":"([\w-]+)","timeoutMs":(\d+),"persistent":(true|false)/);
+    if (mon && mon[3] === "false") {
+      const use = line.match(/"tool_use_id":"([\w-]+)"/)?.[1];
+      tasks.set(mon[1], { label: (use && labels.get(use)) || "monitor", at, until: at + Number(mon[2]) });
+    }
+    for (const n of line.matchAll(/<task-id>([\w-]+)<\/task-id>((?:(?!<\/task-notification>).)*)/g)) {
+      if (n[2].includes("<status>") || n[2].includes("Monitor expired")) ended.add(n[1]);
+    }
+    for (const n of line.matchAll(/stopped task: ([\w-]+)/g)) ended.add(n[1]);
+  }
+  const now = Date.now();
+  const running: string[] = [];
+  await Promise.all(
+    [...tasks].map(async ([id, t]) => {
+      if (ended.has(id)) return;
+      if (t.until !== undefined) {
+        if (now < t.until) running.push(`monitor: ${t.label}`);
+        return;
+      }
+      const written = t.output ? ((await stat(t.output).catch(() => undefined))?.mtimeMs ?? 0) : 0;
+      if (now - Math.max(written, t.at) < TASK_QUIET_MS) running.push(t.label);
+    }),
+  );
+  return running;
+}
+
+/** Time of a transcript entry: its own timestamp is the last one in the line. */
+function lineTime(line: string): number {
+  const all = [...line.matchAll(/"timestamp":"([^"]+)"/g)];
+  return all.length ? Date.parse(all[all.length - 1][1]) || 0 : 0;
+}
+
 /**
  * Whether to list an agent: a Claude session in VS Code whose tab was closed is hidden, unless it is
  * still working or needs you.
@@ -434,15 +503,21 @@ export async function listAgents(): Promise<Agent[]> {
     agents.map(async (a) => {
       const path = await claudeTranscript(a);
       if (!path) return;
-      const [tokens, subagents] = await Promise.all([
+      const [tokens, subagents, tasks] = await Promise.all([
         readContextTokens(path).catch(() => undefined),
         runningSubagents(path).catch(() => [] as string[]),
+        runningTasks(path).catch(() => [] as string[]),
       ]);
       a.contextTokens = tokens;
-      // The session's own turn ended but a sub-agent it launched is still at work.
-      if (subagents.length && a.state !== "working" && a.state !== "needs-input") {
+      // The session's own turn ended but a sub-agent or background task it launched is still at work.
+      if ((subagents.length || tasks.length) && a.state !== "working" && a.state !== "needs-input") {
         a.state = "working";
-        a.message = `Sub-agent${subagents.length > 1 ? "s" : ""} running: ${subagents.join(", ")}`;
+        a.message = [
+          subagents.length && `Sub-agent${subagents.length > 1 ? "s" : ""} running: ${subagents.join(", ")}`,
+          tasks.length && `Task${tasks.length > 1 ? "s" : ""} running: ${tasks.join(", ")}`,
+        ]
+          .filter(Boolean)
+          .join(" · ");
       }
     }),
   );

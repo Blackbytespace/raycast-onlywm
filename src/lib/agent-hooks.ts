@@ -26,7 +26,7 @@ const EVENTS: Record<string, string | undefined> = {
 const SCRIPT = `#!/usr/bin/python3
 # OnlyWM agent hook, installed by the OnlyWM Raycast extension.
 # Records the last Claude Code hook event per session and notifies when a session needs you or finished.
-import json, os, subprocess, sys, time
+import datetime, json, os, re, subprocess, sys, time
 
 try:
     data = json.load(sys.stdin)
@@ -177,10 +177,65 @@ def running_subagents():
     return len([t for t in pending if not (t and ("<tool-use-id>%s</tool-use-id>" % t) in tail)])
 
 
-# The turn ended but sub-agents it launched are still running: the session is not finished yet.
-# Claude Code starts a new turn when they report back, and that turn's Stop notifies.
+def running_tasks():
+    # Background commands and monitors of this session still running (mirrors runningTasks in
+    # the extension): launched, no task notification with a status, not stopped, not expired; a
+    # command counts only while it writes output or was launched in the last 10 minutes.
+    transcript = data.get("transcript_path") or ""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 4 * 1024 * 1024))
+            tail = f.read().decode("utf-8", "ignore")
+    except Exception:
+        return 0
+    if "backgroundTaskId" not in tail and '"timeoutMs"' not in tail:
+        return 0
+    tasks = {}
+    ended = set()
+    for line in tail.split("\n"):
+        stamps = re.findall(r'"timestamp":"([^"]+)"', line)
+        at = 0
+        if stamps:
+            try:
+                at = datetime.datetime.fromisoformat(stamps[-1].replace("Z", "+00:00")).timestamp()
+            except Exception:
+                pass
+        m = re.search(r'"backgroundTaskId":"([\w-]+)"(?:,"backgroundOutputPath":"([^"]+)")?', line)
+        if m:
+            tasks[m.group(1)] = (at, m.group(2), None)
+        m = re.search(r'"taskId":"([\w-]+)","timeoutMs":(\d+),"persistent":(true|false)', line)
+        if m and m.group(3) == "false":
+            tasks[m.group(1)] = (at, None, at + int(m.group(2)) / 1000)
+        for n in re.finditer(r"<task-id>([\w-]+)</task-id>((?:(?!</task-notification>).)*)", line):
+            if "<status>" in n.group(2) or "Monitor expired" in n.group(2):
+                ended.add(n.group(1))
+        for n in re.finditer(r"stopped task: ([\w-]+)", line):
+            ended.add(n.group(1))
+    now = time.time()
+    count = 0
+    for tid, (at, output, until) in tasks.items():
+        if tid in ended:
+            continue
+        if until is not None:
+            count += now < until
+            continue
+        written = 0
+        if output:
+            try:
+                written = os.path.getmtime(output)
+            except Exception:
+                pass
+        count += now - max(written, at) < 600
+    return count
+
+
+# The turn ended but sub-agents or background tasks it launched are still running: the session is
+# not finished yet. Claude Code starts a new turn when they report back, and that turn's Stop notifies.
 subagents = running_subagents() if event == "Stop" else 0
-if subagents:
+tasks = running_tasks() if event == "Stop" else 0
+if subagents or tasks:
     notify = False
 
 focused = notify and watching()
@@ -192,6 +247,8 @@ if focused:
     record["focused"] = True
 if subagents:
     record["subagents"] = subagents
+if tasks:
+    record["tasks"] = tasks
 tmp = os.path.join(base, sid + ".tmp")
 with open(tmp, "w") as f:
     json.dump(record, f)
