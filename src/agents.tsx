@@ -19,15 +19,20 @@ import { errorMessage, focusWorkspace, windowAction } from "./lib/cli";
 import { appIcon, appPaths } from "./lib/apps";
 import {
   Agent,
+  ClosedSession,
   STATE_ORDER,
   STATE_TITLES,
   canClose,
   claudeTranscript,
   closeAgent,
   focusAgent,
+  forgetClosed,
   isListed,
+  listClosed,
   listAgents,
   markSeen,
+  resumeClosed,
+  resumeCommand,
   since,
   workspaceText,
 } from "./lib/agents";
@@ -42,7 +47,8 @@ export default function Command() {
       const [all, hooks, paths] = await Promise.all([listAgents(), hooksInstalled(), appPaths()]);
       // Claude sessions whose VS Code tab was closed are hidden (their process still runs).
       const tabClosed = all.filter((a) => !isListed(a) && canClose(a));
-      return { agents: all.filter(isListed), tabClosed, hooks, paths };
+      const closed = await listClosed(all);
+      return { agents: all.filter(isListed), tabClosed, closed, hooks, paths };
     },
     [],
     { keepPreviousData: true, failureToastOptions: { title: "Could not list agents" } },
@@ -303,8 +309,62 @@ export default function Command() {
           </List.Section>
         );
       })}
+      {(data?.closed ?? []).length > 0 && (
+        <List.Section title="Recently Closed" subtitle={String(data!.closed.length)}>
+          {data!.closed.map((c) => (
+            <ClosedItem key={`closed-${c.id}`} c={c} onChange={revalidate} />
+          ))}
+        </List.Section>
+      )}
       {!isLoading && agents.length === 0 && <List.EmptyView icon={Icon.Terminal} title="No agents running" />}
     </List>
+  );
+}
+
+function ClosedItem({ c, onChange }: { c: ClosedSession; onChange: () => void }) {
+  const was = c.stateSince ? `${STATE_TITLES[c.state]} for ${since(c.stateSince)} before` : STATE_TITLES[c.state];
+  return (
+    <List.Item
+      id={`closed-${c.id}`}
+      title={c.name}
+      subtitle={c.project !== c.name ? c.project : undefined}
+      icon={{ source: Icon.XMarkCircle, tintColor: Color.SecondaryText }}
+      keywords={[c.project, "closed"]}
+      accessories={[
+        {
+          tag: { value: c.by === "auto" ? "Auto-closed" : "Closed by you", color: Color.SecondaryText },
+          tooltip: `${was} closing (at ${new Date(c.closedAt).toLocaleTimeString()}). The conversation is kept.`,
+        },
+        { text: since(c.closedAt), tooltip: "Closed" },
+      ]}
+      actions={
+        <ActionPanel>
+          <Action
+            title="Resume Session"
+            icon={Icon.ArrowCounterClockwise}
+            onAction={async () => {
+              try {
+                await closeMainWindow({ clearRootSearch: true });
+                await resumeClosed(c);
+              } catch (e) {
+                await showToast({ style: Toast.Style.Failure, title: "Could not resume", message: errorMessage(e) });
+              }
+            }}
+          />
+          <Action.CopyToClipboard title="Copy Resume Command" content={resumeCommand(c)} />
+          {c.cwd && <Action.ShowInFinder title="Open Folder" path={c.cwd} />}
+          <Action
+            title="Remove from Recently Closed"
+            icon={Icon.Trash}
+            shortcut={Keyboard.Shortcut.Common.Remove}
+            onAction={async () => {
+              await forgetClosed(c.id);
+              onChange();
+            }}
+          />
+        </ActionPanel>
+      }
+    />
   );
 }
 

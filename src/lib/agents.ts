@@ -1,6 +1,6 @@
 import { LocalStorage, getPreferenceValues } from "@raycast/api";
 import { execFile } from "node:child_process";
-import { open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -706,7 +706,7 @@ export async function autoCloseIdle(agents: Agent[]): Promise<Set<string>> {
     if (!canClose(a)) continue;
     if (!a.stateSince || now - a.stateSince < limit) continue;
     if (await isWatching(a).catch(() => true)) continue;
-    if (await closeAgent(a).catch(() => false)) closed.add(a.id);
+    if (await closeAgent(a, "auto").catch(() => false)) closed.add(a.id);
   }
   return closed;
 }
@@ -719,7 +719,7 @@ export function canClose(a: Agent): boolean {
  * Stop an agent's process (SIGTERM, then SIGKILL after 3 s). Claude conversations are saved,
  * so a closed session can be reopened from Claude's history. Returns true if it stopped.
  */
-export async function closeAgent(a: Agent): Promise<boolean> {
+export async function closeAgent(a: Agent, by: ClosedSession["by"] = "you"): Promise<boolean> {
   if (!alive(a.pid)) return true;
   if (a.kind === "claude") {
     // Guard against pid reuse: the session file for this pid must still name this session.
@@ -738,8 +738,91 @@ export async function closeAgent(a: Agent): Promise<boolean> {
   const stopped = !alive(a.pid);
   if (stopped && a.kind === "claude") {
     await rm(join(AGENT_EVENTS_DIR, `${a.id}.json`), { force: true });
+    await recordClosed(a, by).catch(() => undefined);
   }
   return stopped;
+}
+
+// ---------- closed sessions ----------
+
+/** A Claude session the extension closed, kept so you can see what went and resume it. */
+export interface ClosedSession {
+  id: string;
+  name: string;
+  project: string;
+  cwd: string;
+  entrypoint?: string;
+  /** "auto": closed by the menu bar after the idle limit; "you": closed from the extension. */
+  by: "auto" | "you";
+  closedAt: number;
+  /** State it was in, and since when, when it was closed. */
+  state: AgentState;
+  stateSince?: number;
+}
+
+const CLOSED_PATH = join(homedir(), ".config", "onlywm", "closed-sessions.json");
+/** Closed sessions are shown for this long. */
+export const CLOSED_KEEP_MS = 24 * 3600_000;
+
+async function readClosed(): Promise<ClosedSession[]> {
+  const list = await readJson<ClosedSession[]>(CLOSED_PATH);
+  return Array.isArray(list) ? list : [];
+}
+
+async function writeClosed(list: ClosedSession[]): Promise<void> {
+  await mkdir(join(homedir(), ".config", "onlywm"), { recursive: true });
+  const tmp = `${CLOSED_PATH}.tmp`;
+  await writeFile(tmp, JSON.stringify(list), "utf8");
+  await rename(tmp, CLOSED_PATH);
+}
+
+async function recordClosed(a: Agent, by: ClosedSession["by"]): Promise<void> {
+  const now = Date.now();
+  const list = (await readClosed()).filter((c) => c.id !== a.id && now - c.closedAt < CLOSED_KEEP_MS);
+  list.unshift({
+    id: a.id,
+    name: a.name,
+    project: a.project,
+    cwd: a.cwd,
+    entrypoint: a.entrypoint,
+    by,
+    closedAt: now,
+    state: a.state,
+    stateSince: a.stateSince,
+  });
+  await writeClosed(list.slice(0, 200));
+}
+
+/**
+ * Sessions closed in the last 24 hours, newest first. One that runs again (you resumed it) is
+ * dropped from the record: it is listed as a live session instead.
+ */
+export async function listClosed(running: Agent[]): Promise<ClosedSession[]> {
+  const all = await readClosed();
+  const live = new Set(running.map((a) => a.id));
+  const now = Date.now();
+  const kept = all.filter((c) => !live.has(c.id) && now - c.closedAt < CLOSED_KEEP_MS);
+  if (kept.length !== all.length) await writeClosed(kept).catch(() => undefined);
+  return kept;
+}
+
+export async function forgetClosed(id: string): Promise<void> {
+  await writeClosed((await readClosed()).filter((c) => c.id !== id));
+}
+
+/** Reopen a closed session: in VS Code through the Claude extension, otherwise in a terminal. */
+export async function resumeClosed(c: ClosedSession): Promise<void> {
+  if (c.entrypoint === "claude-vscode") {
+    await exec("/usr/bin/open", [`vscode://anthropic.claude-code/open?session=${encodeURIComponent(c.id)}`]);
+    return;
+  }
+  const script = `tell application "Terminal" to do script "cd " & quoted form of ${JSON.stringify(c.cwd)} & " && claude --resume ${c.id}"`;
+  await exec("/usr/bin/osascript", ["-e", script, "-e", 'tell application "Terminal" to activate']);
+}
+
+/** The shell command that resumes a closed session. */
+export function resumeCommand(c: ClosedSession): string {
+  return `cd ${JSON.stringify(c.cwd)} && claude --resume ${c.id}`;
 }
 
 // ---------- helpers for views ----------

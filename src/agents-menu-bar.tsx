@@ -17,6 +17,8 @@ import {
   STATE_ORDER,
   STATE_TITLES,
   autoCloseIdle,
+  listClosed,
+  resumeClosed,
   focusAgent,
   isListed,
   isWatching,
@@ -52,9 +54,11 @@ async function pollNotify(agents: Agent[]) {
 async function load() {
   const [all, hooks] = await Promise.all([listAgents(), hooksInstalled()]);
   if (!hooks) await pollNotify(all);
-  const closed = await autoCloseIdle(all);
+  const closedNow = await autoCloseIdle(all);
+  const running = all.filter((a) => !closedNow.has(a.id));
+  const closed = await listClosed(running);
   // Claude sessions whose VS Code tab was closed are hidden, as in the Agents list.
-  return { agents: all.filter((a) => !closed.has(a.id) && isListed(a)), hooks };
+  return { agents: running.filter(isListed), closed, hooks };
 }
 
 function menuIcon(agents: Agent[]) {
@@ -148,6 +152,21 @@ export default function Command() {
               </MenuBarExtra.Submenu>
             );
           })}
+        </MenuBarExtra.Section>
+      )}
+      {(data?.closed ?? []).length > 0 && (
+        <MenuBarExtra.Section>
+          <MenuBarExtra.Submenu title={`Recently Closed (${data!.closed.length})`} icon={Icon.XMarkCircle}>
+            {data!.closed.map((c) => (
+              <MenuBarExtra.Item
+                key={c.id}
+                title={c.name}
+                subtitle={`${c.project !== c.name ? `${c.project} · ` : ""}${c.by === "auto" ? "auto-closed" : "closed"} ${since(c.closedAt)} ago`}
+                tooltip="Resume this session"
+                onAction={() => resumeClosed(c).catch(() => undefined)}
+              />
+            ))}
+          </MenuBarExtra.Submenu>
         </MenuBarExtra.Section>
       )}
       <MenuBarExtra.Section>
